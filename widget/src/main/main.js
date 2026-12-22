@@ -200,7 +200,7 @@ function run() {
     const image = nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 });
     tray = new Tray(image);
     tray.setToolTip('Calendario');
-    tray.setContextMenu(Menu.buildFromTemplate([
+    const menu = Menu.buildFromTemplate([
       { label: S.tray.refresh, click: () => { controller.refresh(); updater?.checkNow(); } },
       {
         label: S.tray.size,
@@ -225,8 +225,15 @@ function run() {
       { type: 'separator' },
       { label: fmt(S.tray.version, { v: app.getVersion() }), enabled: false },
       { label: S.tray.quit, click: () => app.quit() },
-    ]));
+    ]);
+    tray.setContextMenu(menu);
     tray.on('click', showWindow);
+
+    // The same menu with the right button on the widget. On the title, which
+    // moves the window, Windows would open its own menu instead.
+    const popup = () => menu.popup({ window: win });
+    win.webContents.on('context-menu', (_e, { isEditable }) => { if (!isEditable) popup(); });
+    win.on('system-context-menu', (e) => { e.preventDefault(); popup(); });
   }
 
   app.whenReady().then(() => {

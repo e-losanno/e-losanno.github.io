@@ -240,6 +240,30 @@ button:disabled { cursor: default; opacity: .45; }
   border-top: 1px solid var(--line);
 }
 
+/* Closed, only the arrow is left. */
+.list:not(.open) { margin-top: 2px; padding: 0; border: 0; background: none; }
+
+.toggle {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--mute);
+}
+
+.toggle::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.toggle[aria-expanded=true]::before { transform: translateY(2px) rotate(-135deg); }
+.toggle:hover { color: var(--ink); background: var(--chip); }
+
 .list .empty { color: var(--mute); font-size: 13px; line-height: 18px; }
 
 .row {
@@ -473,8 +497,9 @@ button:disabled { cursor: default; opacity: .45; }
   .e { height: 3px; margin-top: 1px; padding: 0; border-radius: 2px; font-size: 0; pointer-events: none; }
   .c .more { display: none; }
 
-  .list {
-    flex: 0 1 auto;
+  .list { flex: 0 1 auto; }
+
+  .list.open {
     align-content: start;
     gap: 2px;
     min-height: 0;

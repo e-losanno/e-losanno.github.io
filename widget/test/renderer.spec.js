@@ -190,11 +190,25 @@ try {
     ok(s.h <= 600 && s.w <= 460, `page is ${s.w}x${s.h}`);
   });
 
-  await check('upcoming list shows 3 rows', async () => {
+  await check('upcoming events are hidden until asked for', async () => {
+    eq(await page.locator('.list').innerText(), '', 'only the arrow');
+    eq(await page.locator('.list .toggle').getAttribute('aria-label'), S.showUpcoming, 'arrow name');
+    eq(await page.locator('.list .toggle').getAttribute('aria-expanded'), 'false', 'aria');
+    await push({ lastSync: Date.parse('2026-12-01T09:58:00+01:00') });
+    eq(await page.locator('.list .row').count(), 0, 'still hidden after a refresh');
+  });
+
+  await check('upcoming list shows 3 rows when opened, and the arrow closes it', async () => {
+    await page.locator('.list .toggle').click();
+    eq(await page.locator('.list .toggle').getAttribute('aria-expanded'), 'true', 'aria');
     const rows = await page.locator('.list .row').allTextContents();
     eq(rows.length, 3, 'rows');
     ok(rows[0].includes('Dentista') && rows[0].includes('09:30'), `first row: ${rows[0]}`);
     ok(rows[1].includes('Riunione cliente'), `second row: ${rows[1]}`);
+    const clipped = await page.locator('.grid .c').evaluateAll((cs) => cs.filter((c) => c.scrollHeight > c.clientHeight + 0.5).length);
+    eq(clipped, 0, 'days with clipped labels');
+    await page.locator('.list .toggle').click();
+    eq(await page.locator('.list .row').count(), 0, 'closed again');
   });
 
   await check('status line reads "Aggiornato alle 09:58"', async () => {
@@ -451,7 +465,9 @@ try {
   await check('re-renders on a pushed state', async () => {
     await push({ events: [] });
     eq(await page.locator('.grid .e').count(), 0, 'labels after empty push');
-    eq(await page.locator('.list').textContent(), S.noUpcoming, 'empty upcoming');
+    await page.locator('.list .toggle').click();
+    eq(await page.locator('.list .empty').textContent(), S.noUpcoming, 'empty upcoming');
+    await page.locator('.list .toggle').click();
     const events = await fake(() => window.calendarApi.getState().then((s) => s.events));
     eq(events.length, 0, 'fake state');
   });
@@ -583,6 +599,8 @@ try {
       eq(await p2.locator('#add').textContent(), '+', 'add button');
       eq(await p2.locator('#add').getAttribute('aria-label'), S.newEvent, 'add button name');
       if (height >= 290) {
+        eq(await p2.locator('.list .row').count(), 0, 'rows before opening');
+        await p2.locator('.list .toggle').click();
         const rows = await p2.locator('.list .row').allTextContents();
         ok(rows.length >= 4, `only ${rows.length} upcoming rows`);
         ok(rows[0].startsWith(S.today) && rows[0].includes('Dentista'), `first row: ${rows[0]}`);
@@ -595,7 +613,13 @@ try {
       ok((await bars.first().boundingBox()).height <= 6, 'bars are thin');
       await p2.evaluate(() => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.background('clear'); });
       await p2.screenshot({ path: path.join(OUT, `widget-${at}.png`) });
+      if (height >= 290) {
+        await p2.locator('.list .toggle').click();
+        await p2.screenshot({ path: path.join(OUT, `closed-${at}.png`) });
+        await p2.locator('.list .toggle').click();
+      }
       await p2.locator('#next').click();
+      await p2.locator('.list .toggle').click({ timeout: 500 }).catch(() => {}); // closed again; not there in the smallest
       const cut = await p2.locator('#month-title').evaluate((n) => n.scrollWidth > n.clientWidth);
       ok(!cut, `title cut at ${at} with "Oggi" shown`);
       await inside(p2.locator('#add'), 'add button');
@@ -612,6 +636,30 @@ try {
       await p2.screenshot({ path: path.join(OUT, `form-${at}.png`) });
       await ctx2.close();
     }
+  });
+
+  await check('the open list closes by itself after the mouse has left', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 460, height: 600 }, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+    const p2 = await ctx2.newPage();
+    p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+    await p2.clock.install({ time: new Date('2026-12-01T10:00:00+01:00') });
+    await p2.addInitScript(installFake, S);
+    await p2.goto(`${base}/src/renderer/index.html`);
+    await p2.waitForSelector('.c');
+    const mouse = (type) => p2.evaluate((t) => document.documentElement.dispatchEvent(new MouseEvent(t)), type);
+    const rows = () => p2.locator('.list .row').count();
+    await p2.locator('.list .toggle').click();
+    await p2.clock.runFor(30_000);
+    eq(await rows(), 3, 'stays open under the mouse');
+    await mouse('mouseleave');
+    await p2.clock.runFor(4_000);
+    await mouse('mouseenter');
+    await p2.clock.runFor(30_000);
+    eq(await rows(), 3, 'coming back keeps it open');
+    await mouse('mouseleave');
+    await p2.clock.runFor(8_500);
+    eq(await rows(), 0, 'closed');
+    await ctx2.close();
   });
 
   await check('update news replaces the status line for a while; an open form is reported', async () => {

@@ -11,6 +11,7 @@ const tz = (api && api.timeZone) || Intl.DateTimeFormat().resolvedOptions().time
 const $ = (id) => document.getElementById(id);
 
 const NOTICE_MS = 12_000;
+const HIDE_LIST_MS = 8_000;
 const UPCOMING_ROWS = 3;
 const UPCOMING_ROWS_SMALL = 8; // as many of these as fit
 /** Small window: day numbers with event bars, and the list below. Same limit as in styles.css. */
@@ -35,6 +36,9 @@ let signInSeq = 0;
 let notice = '';
 let noticeTimer = null;
 let editingTold = false;
+/** The coming events are private: shown on request, hidden again when the mouse leaves. */
+let listOpen = false;
+let hideListTimer = null;
 
 // --- small helpers ---
 
@@ -217,14 +221,20 @@ function fitCell(node) {
 
 function renderUpcoming() {
   const list = $('upcoming');
-  list.setAttribute('aria-label', S.upcoming);
+  while (list.children.length > 1) list.lastChild.remove(); // all but the title
+  list.classList.toggle('open', listOpen);
+  const toggle = $('upcoming-toggle');
+  toggle.setAttribute('aria-expanded', String(listOpen));
+  toggle.title = listOpen ? S.hideUpcoming : S.showUpcoming;
+  toggle.setAttribute('aria-label', toggle.title);
+  if (!listOpen) return;
   const t = today();
   const evs = nextEvents(state.events, Date.now(), small.matches ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
   if (!evs.length) {
-    list.replaceChildren(el('div', { cls: 'empty', text: S.noUpcoming }));
+    list.append(el('div', { cls: 'empty', text: S.noUpcoming }));
     return;
   }
-  list.replaceChildren(...evs.map((ev) => {
+  list.append(...evs.map((ev) => {
     const first = eventDays(ev, tz)[0];
     const day = first < t ? t : first;
     const time = rowTime(ev, day);
@@ -232,7 +242,16 @@ function renderUpcoming() {
     return eventRow(ev, left, time ? `${time} · ${ev.title}` : ev.title);
   }));
   if (!small.matches) return;
-  while (list.children.length > 1 && list.scrollHeight > list.clientHeight + 0.5) list.lastChild.remove();
+  while (list.children.length > 2 && list.scrollHeight > list.clientHeight + 0.5) list.lastChild.remove();
+}
+
+function openList(open) {
+  clearTimeout(hideListTimer);
+  if (listOpen === open) return;
+  listOpen = open;
+  renderUpcoming();
+  renderGrid(); // the days get more or less room
+  syncWriteButtons();
 }
 
 /** HH:MM, with the day in front when it is not today. */
@@ -599,6 +618,13 @@ function init() {
   $('next').addEventListener('click', () => shiftMonth(1));
   $('today').textContent = S.today;
   $('today').addEventListener('click', () => { const t = monthOf(today()); goToMonth(t.year, t.month0); });
+  $('upcoming').setAttribute('aria-label', S.upcoming);
+  $('upcoming-toggle').addEventListener('click', () => openList(!listOpen));
+  document.documentElement.addEventListener('mouseleave', () => {
+    clearTimeout(hideListTimer);
+    hideListTimer = setTimeout(() => openList(false), HIDE_LIST_MS);
+  });
+  document.documentElement.addEventListener('mouseenter', () => clearTimeout(hideListTimer));
   $('overlay').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismiss(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') dismiss(); });
 

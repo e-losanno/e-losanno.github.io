@@ -46,6 +46,8 @@ const S = {
   prevMonth: 'Mese precedente',
   nextMonth: 'Mese successivo',
   upcoming: 'Prossimi appuntamenti',
+  showUpcoming: 'Mostra i prossimi appuntamenti',
+  hideUpcoming: 'Nascondi i prossimi appuntamenti',
   noUpcoming: 'Nessun appuntamento in arrivo',
   location: 'Luogo',
   signingIn: "Completa l'accesso nel browser…",
