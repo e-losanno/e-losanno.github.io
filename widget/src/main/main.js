@@ -1,0 +1,275 @@
+// Electron entry point: window, tray, IPC and OS hooks. The app logic lives
+// in app-controller.js.
+import {
+  app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, screen, powerMonitor, safeStorage, nativeImage, net,
+} from 'electron';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Store } from './store.js';
+import electronUpdater from 'electron-updater';
+import { createController } from './app-controller.js';
+import { createUpdater } from './updater.js';
+import { SIZES, MIN_SIZE, resizeAnchored } from './placement.js';
+import { BACKGROUNDS, toBackground } from '../shared/background.js';
+import S, { fmt } from '../shared/strings.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const PRELOAD = path.join(here, '..', 'preload', 'preload.cjs');
+const INDEX = path.join(here, '..', 'renderer', 'index.html');
+const ICON = path.join(here, '..', '..', 'build', 'icon.png');
+
+const SAVE_BOUNDS_DELAY_MS = 500;
+const MAX_CREDENTIALS_BYTES = 64 * 1024;
+const BAD_REQUEST = Object.freeze({ ok: false, error: S.saveFailed });
+
+// Honour --user-data-dir (used by smoke runs) before anything reads userData.
+if (app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', path.resolve(app.commandLine.getSwitchValue('user-data-dir')));
+}
+app.setAppUserModelId('it.losanno.widgetcalendario');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  run();
+}
+
+function run() {
+  /** @type {BrowserWindow|null} */
+  let win = null;
+  /** @type {Tray|null} */
+  let tray = null;
+  let store = null;
+  let controller = null;
+  /** Only in the installed app. */
+  let updater = null;
+  let editing = false;
+  let quitting = false;
+
+  /** Secrets on disk only ever go through Windows' user-bound encryption. */
+  const crypto = {
+    encrypt(text) {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error('safeStorage unavailable');
+      return safeStorage.encryptString(text);
+    },
+    decrypt(buf) {
+      return safeStorage.decryptString(buf);
+    },
+  };
+
+  function showWindow() {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+
+  app.on('second-instance', showWindow);
+  app.on('before-quit', () => {
+    quitting = true;
+    controller?.stop();
+    updater?.stop();
+  });
+
+  function intersectsADisplay(b) {
+    return screen.getAllDisplays().some(({ workArea: a }) =>
+      b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y);
+  }
+
+  function savedBounds() {
+    const b = store.getSettings().bounds;
+    const ok = b && ['x', 'y', 'width', 'height'].every((k) => Number.isFinite(b[k])) &&
+      b.width >= MIN_SIZE.width && b.height >= MIN_SIZE.height;
+    return ok && intersectsADisplay(b) ? { x: b.x, y: b.y, width: b.width, height: b.height } : { ...SIZES.large };
+  }
+
+  function createWindow() {
+    win = new BrowserWindow({
+      ...savedBounds(),
+      minWidth: MIN_SIZE.width,
+      minHeight: MIN_SIZE.height,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      skipTaskbar: true,
+      resizable: true,
+      show: false,
+      title: 'Calendario',
+      icon: ICON,
+      webPreferences: {
+        preload: PRELOAD,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    });
+
+    win.once('ready-to-show', () => win.show());
+
+    let saveTimer = null;
+    const saveBounds = () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        if (!win || win.isDestroyed()) return;
+        try { store.setSettings({ bounds: win.getBounds() }); } catch { /* disk issue: not worth bothering the user */ }
+      }, SAVE_BOUNDS_DELAY_MS);
+    };
+    win.on('moved', saveBounds);
+    win.on('resized', saveBounds);
+
+    // A desktop widget: it never stays minimised (Win+D, minimise shortcuts).
+    win.on('minimize', () => win.restore());
+
+    // Windows log-off or shutdown: let the window close so the session can end.
+    win.on('session-end', () => { quitting = true; });
+
+    // Closing (Alt+F4) only hides it; "Esci" in the tray quits.
+    win.on('close', (e) => {
+      if (quitting) return;
+      e.preventDefault();
+      win.hide();
+    });
+
+    win.webContents.on('will-navigate', (e) => e.preventDefault());
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+    win.loadFile(INDEX);
+  }
+
+  async function chooseCredentials() {
+    const r = await dialog.showOpenDialog(win, {
+      title: S.chooseCredentials,
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+    let text;
+    try {
+      const file = r.filePaths[0];
+      if ((await fs.stat(file)).size > MAX_CREDENTIALS_BYTES) return { ok: false, error: S.badCredentials };
+      text = await fs.readFile(file, 'utf8');
+    } catch {
+      return { ok: false, error: S.badCredentials };
+    }
+    return controller.loadCredentials(text);
+  }
+
+  function registerIpc() {
+    const handle = (channel, fn) => {
+      ipcMain.handle(channel, async (event, ...args) => {
+        if (!win || win.isDestroyed() || event.sender !== win.webContents) return BAD_REQUEST;
+        try {
+          return await fn(...args);
+        } catch {
+          return BAD_REQUEST;
+        }
+      });
+    };
+    handle('getState', () => controller.getState());
+    handle('getBackground', () => toBackground(store.getSettings().background));
+    handle('setEditing', (value) => {
+      editing = value === true;
+      if (!editing) updater?.editingDone();
+    });
+    handle('setMonth', (year, month0) => controller.setMonth(year, month0));
+    handle('chooseCredentials', chooseCredentials);
+    handle('signIn', () => controller.signIn());
+    handle('create', (form, eventId) => controller.create(form, eventId));
+    handle('update', (ev, form) => controller.update(ev, form));
+    handle('remove', (ev) => controller.remove(ev));
+    handle('refresh', () => controller.refresh());
+  }
+
+  function setSize(size) {
+    if (!win || win.isDestroyed()) return;
+    const from = win.getBounds();
+    const bounds = resizeAnchored(from, size, screen.getDisplayMatching(from).workArea);
+    win.setBounds(bounds);
+    showWindow();
+    try { store.setSettings({ bounds }); } catch { /* still applied until the next start */ }
+  }
+
+  function setBackground(background) {
+    try { store.setSettings({ background }); } catch { /* still applied until the next start */ }
+    if (win && !win.isDestroyed()) win.webContents.send('background', background);
+  }
+
+  function createTray() {
+    const background = toBackground(store.getSettings().background);
+    const image = nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 });
+    tray = new Tray(image);
+    tray.setToolTip('Calendario');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: S.tray.refresh, click: () => { controller.refresh(); updater?.checkNow(); } },
+      {
+        label: S.tray.size,
+        submenu: Object.entries(SIZES).map(([k, size]) => ({ label: S.tray.sizes[k], click: () => setSize(size) })),
+      },
+      {
+        label: S.tray.background,
+        submenu: BACKGROUNDS.map((b) => ({
+          label: S.tray.backgrounds[b],
+          type: 'radio',
+          checked: b === background,
+          click: () => setBackground(b),
+        })),
+      },
+      {
+        label: S.tray.autostart,
+        type: 'checkbox',
+        checked: app.getLoginItemSettings().openAtLogin,
+        click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
+      },
+      { label: S.tray.signOut, click: () => controller.signOut() },
+      { type: 'separator' },
+      { label: fmt(S.tray.version, { v: app.getVersion() }), enabled: false },
+      { label: S.tray.quit, click: () => app.quit() },
+    ]));
+    tray.on('click', showWindow);
+  }
+
+  app.whenReady().then(() => {
+    store = new Store(app.getPath('userData'), crypto);
+
+    // Start with Windows by default, once. Only for the installed app: in
+    // development it would register the bare Electron binary.
+    if (app.isPackaged && !store.getSettings().firstRunDone) {
+      app.setLoginItemSettings({ openAtLogin: true });
+      try { store.setSettings({ firstRunDone: true }); } catch { /* retried next start */ }
+    }
+
+    controller = createController({
+      store,
+      fetch: (url, init) => net.fetch(url, init), // system proxy settings apply
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      openExternal: (url) => shell.openExternal(url),
+    });
+    controller.onState((state) => {
+      if (win && !win.isDestroyed()) win.webContents.send('state', state);
+    });
+
+    registerIpc();
+    controller.start();
+    createWindow();
+    createTray();
+
+    if (app.isPackaged) {
+      updater = createUpdater({
+        updater: electronUpdater.autoUpdater,
+        store,
+        currentVersion: app.getVersion(),
+        notify: (text) => { if (win && !win.isDestroyed()) win.webContents.send('notice', text); },
+        canInstall: () => !editing,
+      });
+      // Once the widget is drawn, so that it can say what is going on.
+      win.webContents.once('did-finish-load', () => updater.start());
+    }
+
+    powerMonitor.on('resume', () => controller.refresh());
+    powerMonitor.on('shutdown', () => {
+      quitting = true;
+      app.quit();
+    });
+  });
+}

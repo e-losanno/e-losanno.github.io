@@ -1,0 +1,209 @@
+// Wiring between the store, Google and the sync engine, kept free of Electron
+// so it can be unit-tested. main.js only adds windows, dialogs, tray and IPC.
+import { randomBytes } from 'node:crypto';
+import { parseClientJson } from './credentials.js';
+import {
+  makePkce, buildAuthUrl, waitForCode as realWaitForCode, exchangeCode, TokenManager, MissingScopeError,
+} from './oauth.js';
+import { CalendarClient, ForbiddenError } from './gcal.js';
+import { SyncEngine } from './sync.js';
+import { gridRange } from '../shared/month.js';
+import { localDay } from '../shared/events.js';
+import S from '../shared/strings.js';
+
+const FETCH_TIMEOUT_MS = 20_000;
+const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+const BAD_INPUT = Object.freeze({ ok: false, error: S.saveFailed });
+
+/** Adds a timeout signal to every request that does not carry its own. */
+export function withTimeout(fetch, ms = FETCH_TIMEOUT_MS) {
+  return (url, init = {}) => fetch(url, init.signal ? init : { ...init, signal: AbortSignal.timeout(ms) });
+}
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const optional = (v, type) => v === undefined || v === null || typeof v === type;
+const isForm = (f) => isObject(f) && typeof f.title === 'string' && typeof f.date === 'string' &&
+  optional(f.endDate, 'string') && optional(f.allDay, 'boolean') && optional(f.startTime, 'string') &&
+  optional(f.endTime, 'string') && optional(f.note, 'string');
+const isEvent = (ev) => isObject(ev) && typeof ev.id === 'string' && ev.id !== '' &&
+  typeof ev.calendarId === 'string' && ev.calendarId !== '';
+// Google event ids: base32hex characters, 5 to 1024 long.
+const isEventId = (id) => typeof id === 'string' && /^[0-9a-v]{5,1024}$/.test(id);
+const isMonth = (year, month0) => Number.isInteger(year) && year >= 1970 && year <= 9999 &&
+  Number.isInteger(month0) && month0 >= 0 && month0 <= 11;
+
+/**
+ * @param {object} deps
+ * @param {import('./store.js').Store} deps.store
+ * @param {typeof fetch} deps.fetch
+ * @param {string} deps.timeZone
+ * @param {() => number} [deps.now]
+ * @param {(url: string) => Promise<void>} deps.openExternal
+ * @param {typeof setInterval} [deps.setTimer]
+ * @param {typeof clearInterval} [deps.clearTimer]
+ * @param {typeof realWaitForCode} [deps.waitForCode] injectable for tests
+ */
+export function createController({
+  store, fetch, timeZone, now = Date.now, openExternal,
+  setTimer = setInterval, clearTimer = clearInterval, waitForCode = realWaitForCode,
+}) {
+  const timedFetch = withTimeout(fetch);
+  const readClient = () => {
+    const c = store.getSecret('client');
+    return c && typeof c.clientId === 'string' && typeof c.clientSecret === 'string' ? c : null;
+  };
+  const tokens = new TokenManager({
+    fetch: timedFetch,
+    // Read on each refresh, so credentials chosen later are picked up.
+    client: {
+      get clientId() { return readClient()?.clientId; },
+      get clientSecret() { return readClient()?.clientSecret; },
+    },
+    loadTokens: async () => store.getSecret('tokens'),
+    // A refresh that finishes after sign-out must not bring the tokens back.
+    saveTokens: async (t) => { if (store.getSecret('tokens')) store.setSecret('tokens', t); },
+    now,
+  });
+  const client = new CalendarClient({ fetch: timedFetch, tokens });
+  const engine = new SyncEngine({ client, store, timeZone, now, setTimer, clearTimer });
+
+  /** The loopback listener of the sign-in in progress, if any. */
+  let pendingSignIn = null;
+
+  /** Anything unexpected becomes a plain "could not save" for the user. */
+  async function guarded(fn) {
+    try {
+      return await fn();
+    } catch {
+      return BAD_INPUT;
+    }
+  }
+
+  function setMonthRange(year, month0) {
+    const { from, to } = gridRange(year, month0);
+    engine.setRange(from, to);
+  }
+
+  return {
+    /** Picks the initial status, shows the current month and starts syncing when signed in. */
+    start() {
+      const [y, m] = localDay(now(), timeZone).split('-').map(Number);
+      setMonthRange(y, m - 1);
+      if (!readClient()) engine.setStatus('setup');
+      else if (!store.getSecret('tokens')) engine.setStatus('signin');
+      return engine.start();
+    },
+
+    stop() {
+      engine.stop();
+      pendingSignIn?.close();
+      pendingSignIn = null;
+    },
+
+    getState() {
+      return { ...engine.state };
+    },
+
+    /** @returns {() => void} unsubscribe */
+    onState(cb) {
+      return engine.onChange(cb);
+    },
+
+    async setMonth(year, month0) {
+      if (!isMonth(year, month0)) return BAD_INPUT;
+      setMonthRange(year, month0);
+      await engine.refresh();
+    },
+
+    async loadCredentials(jsonText) {
+      let c;
+      try {
+        if (typeof jsonText !== 'string') throw new Error('not text');
+        c = parseClientJson(jsonText);
+      } catch {
+        return { ok: false, error: S.badCredentials };
+      }
+      // A sign-in still waiting in the browser belongs to the previous client.
+      pendingSignIn?.close();
+      pendingSignIn = null;
+      try {
+        store.setSecret('client', c);
+        // Tokens belong to the previous client, if any.
+        store.clearSecret('tokens');
+      } catch {
+        return { ok: false, error: S.saveFailed };
+      }
+      engine.clear();
+      engine.setStatus('signin');
+      return { ok: true };
+    },
+
+    async signIn() {
+      const c = readClient();
+      if (!c) return { ok: false, error: S.badCredentials };
+      pendingSignIn?.close();
+      const state = randomBytes(16).toString('hex');
+      const { verifier, challenge } = makePkce();
+      const w = waitForCode({ state, timeoutMs: SIGN_IN_TIMEOUT_MS });
+      pendingSignIn = w;
+      try {
+        const redirectUri = await w.ready;
+        await openExternal(buildAuthUrl({ clientId: c.clientId, redirectUri, challenge, state }));
+        const { code } = await w.result;
+        const t = await exchangeCode({
+          fetch: timedFetch, clientId: c.clientId, clientSecret: c.clientSecret, code, verifier, redirectUri, now,
+        });
+        if (pendingSignIn !== w) return { ok: false }; // superseded meanwhile
+        // One read with the new tokens before keeping them: a disabled Calendar API
+        // would otherwise leave an empty calendar that never syncs.
+        const probe = new CalendarClient({ fetch: timedFetch, tokens: { getAccessToken: async () => t.access_token } });
+        try {
+          await probe.listCalendars();
+        } catch (e) {
+          if (pendingSignIn !== w) return { ok: false };
+          return { ok: false, error: e instanceof ForbiddenError ? S.apiDisabled : S.signInFailed };
+        }
+        if (pendingSignIn !== w) return { ok: false };
+        store.setSecret('tokens', t);
+        pendingSignIn = null;
+        await engine.resumeAfterSignIn();
+        return { ok: true };
+      } catch (e) {
+        // Closed by a newer sign-in or by sign-out: not an error to show.
+        if (pendingSignIn !== w || e?.message === 'closed') return { ok: false };
+        return { ok: false, error: e instanceof MissingScopeError ? S.missingScope : S.signInFailed };
+      } finally {
+        w.close();
+        if (pendingSignIn === w) pendingSignIn = null;
+      }
+    },
+
+    signOut() {
+      pendingSignIn?.close();
+      pendingSignIn = null;
+      engine.clear();
+      engine.setStatus(readClient() ? 'signin' : 'setup');
+      try { store.clearSecret('tokens'); } catch { /* the engine is signed out anyway */ }
+      return { ok: true };
+    },
+
+    async create(form, eventId) {
+      if (!isForm(form) || !isEventId(eventId)) return BAD_INPUT;
+      return guarded(() => engine.create(form, eventId));
+    },
+
+    async update(ev, form) {
+      if (!isEvent(ev) || !isForm(form)) return BAD_INPUT;
+      return guarded(() => engine.update(ev, form));
+    },
+
+    async remove(ev) {
+      if (!isEvent(ev)) return BAD_INPUT;
+      return guarded(() => engine.remove(ev));
+    },
+
+    async refresh() {
+      await engine.refresh();
+    },
+  };
+}

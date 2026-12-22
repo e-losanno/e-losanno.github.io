@@ -1,0 +1,150 @@
+/** @typedef {{ id: string, calendarId: string, title: string, start: string, end: string, allDay: boolean, color: string, note: string, location: string, canEdit: boolean, fromGmail: boolean }} WidgetEvent */
+/** @typedef {{ id: string, summary: string, color: string, accessRole: string, primary: boolean }} WidgetCalendar */
+/** @typedef {{ status: 'setup'|'signin'|'ok'|'offline'|'auth', lastSync: number|null, events: WidgetEvent[], calendars: WidgetCalendar[], range: {from: string, to: string} }} SyncState */
+
+import S from './strings.js';
+
+const DAY_MS = 86400000;
+
+const BASE32HEX = '0123456789abcdefghijklmnopqrstuv';
+
+/**
+ * Random client-side id for a new Google Calendar event (base32hex, 26 chars
+ * = 130 bits). Reusing it on retry makes the insert idempotent.
+ */
+export function newEventId() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(26));
+  let id = '';
+  for (const b of bytes) id += BASE32HEX[b & 31];
+  return id;
+}
+
+/** Plain text from the HTML-ish description Google returns. */
+function stripHtml(s) {
+  return String(s || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li)>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
+/**
+ * @param {object} g Google Calendar API event resource
+ * @param {WidgetCalendar} cal
+ * @param {{event: Record<string,{background:string}>}} colors
+ * @returns {WidgetEvent}
+ */
+export function toWidgetEvent(g, cal, colors) {
+  const allDay = !!(g.start && g.start.date && !g.start.dateTime);
+  const custom = g.colorId && colors && colors.event && colors.event[g.colorId];
+  const start = allDay ? g.start.date : g.start?.dateTime;
+  const end = allDay ? g.end?.date : g.end?.dateTime;
+  if (typeof g.id !== 'string' || typeof start !== 'string' || typeof end !== 'string' ||
+    Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end))) {
+    throw new Error('Evento senza id, inizio o fine');
+  }
+  return {
+    id: g.id,
+    calendarId: cal.id,
+    title: g.summary || S.untitled,
+    start,
+    end,
+    allDay,
+    color: custom ? custom.background : cal.color,
+    note: stripHtml(g.description),
+    location: g.location || '',
+    canEdit: cal.accessRole === 'owner' || cal.accessRole === 'writer',
+    fromGmail: g.eventType === 'fromGmail',
+  };
+}
+
+const fmtCache = new Map();
+function dayFormatter(timeZone) {
+  let f = fmtCache.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    fmtCache.set(timeZone, f);
+  }
+  return f;
+}
+
+/** Local YYYY-MM-DD of an instant (ms) in a time zone. */
+export function localDay(ms, timeZone) {
+  const p = Object.fromEntries(dayFormatter(timeZone).formatToParts(ms).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** Adds n days to a YYYY-MM-DD string (UTC arithmetic, no local Date). */
+export function addDays(dateStr, n) {
+  return new Date(Date.parse(dateStr + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Instant (ms) of local midnight at the start of dateStr in timeZone. */
+export function localMidnightMs(dateStr, timeZone) {
+  const guess = Date.parse(dateStr + 'T00:00:00Z');
+  const offsetAt = (ms) => {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+      }).formatToParts(ms).map((x) => [x.type, x.value]),
+    );
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  };
+  let t = guess - offsetAt(guess);
+  t = guess - offsetAt(t);
+  return t;
+}
+
+/**
+ * Local days (YYYY-MM-DD) covered by an event.
+ * @param {WidgetEvent} ev
+ * @param {string} timeZone
+ * @returns {string[]}
+ */
+export function eventDays(ev, timeZone) {
+  let first, last;
+  if (ev.allDay) {
+    first = ev.start;
+    last = addDays(ev.end, -1);
+  } else {
+    const s = Date.parse(ev.start);
+    const e = Date.parse(ev.end);
+    first = localDay(s, timeZone);
+    // End exactly at local midnight does not include that day.
+    last = localDay(e > s ? e - 1 : s, timeZone);
+  }
+  if (last < first) last = first;
+  const out = [];
+  for (let d = first; d <= last; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+export function startMsOf(ev, tz) {
+  return ev.allDay ? localMidnightMs(ev.start, tz) : Date.parse(ev.start);
+}
+function endMs(ev, tz) {
+  return ev.allDay ? localMidnightMs(ev.end, tz) : Date.parse(ev.end);
+}
+
+/**
+ * Upcoming and in-progress events, sorted by start, at most n.
+ * An all-day event ends at local midnight of its exclusive end date.
+ * @param {WidgetEvent[]} events
+ * @param {number} nowMs
+ * @param {number} n
+ * @param {string} [timeZone] defaults to the system time zone
+ * @returns {WidgetEvent[]}
+ */
+export function nextEvents(events, nowMs, n, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  return events
+    .filter((ev) => endMs(ev, timeZone) > nowMs)
+    .sort((a, b) => startMsOf(a, timeZone) - startMsOf(b, timeZone))
+    .slice(0, n);
+}

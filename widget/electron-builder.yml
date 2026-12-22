@@ -1,0 +1,25 @@
+appId: it.losanno.widgetcalendario
+productName: Widget Calendario
+files:
+  - src/**
+  - build/icon.png
+  - package.json
+directories:
+  output: dist
+win:
+  target: nsis
+  icon: build/icon.png
+  signAndEditExecutable: false
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: "WidgetCalendario-Setup-${version}.${ext}"
+  createDesktopShortcut: false
+  runAfterFinish: true
+  include: build/installer.nsh
+# Where the installed app looks for new versions: the public repository, because
+# this one is private. Releases are made there (see scripts/publish.sh).
+publish:
+  provider: github
+  owner: e-losanno
+  repo: e-losanno.github.io

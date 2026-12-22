@@ -1,0 +1,673 @@
+// Renderer UI test: plain Node script driving Chromium with Playwright.
+// Serves the repo over http (ES modules do not load from file://), injects a
+// fake window.calendarApi and checks the widget. Exit code 1 on failure.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import S, { fmt } from '../src/shared/strings.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = path.join(ROOT, 'out');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
+
+function startServer() {
+  const server = http.createServer(async (req, res) => {
+    const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    const file = path.join(ROOT, path.normalize(rel));
+    if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403).end(); return; }
+    try {
+      const body = await fs.readFile(file);
+      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' }).end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+
+// --- fake API, runs inside the page before any page script ---
+function installFake(strings) {
+  const ev = (id, title, start, end, color, extra = {}) => ({
+    id, calendarId: 'primary', title, start, end, allDay: start.length === 10, color,
+    note: '', location: '', canEdit: true, fromGmail: false, ...extra,
+  });
+  const t = (day, hm) => `2026-12-${String(day).padStart(2, '0')}T${hm}:00+01:00`;
+  const BLUE = '#0a5cff', RED = '#e6261f', AMBER = '#e09a00', GREEN = '#00a05a';
+  const events = [
+    ev('e01', 'Dentista', t(1, '09:30'), t(1, '10:30'), GREEN, { note: 'Portare la tessera sanitaria' }),
+    ev('e02', 'Riunione cliente', t(2, '11:00'), t(2, '12:00'), RED),
+    ev('e03', 'Volo Roma', t(3, '07:45'), t(3, '09:00'), BLUE, { location: 'Fiumicino, terminal 1' }),
+    ev('e04', 'Ferie in montagna', '2026-12-04', '2026-12-07', AMBER),
+    ev('e05', 'Cena da Laura', t(9, '20:00'), t(9, '22:00'), GREEN),
+    ev('e06', 'Call fornitore', t(11, '15:00'), t(11, '16:00'), RED),
+    ev('e07', 'Colazione', t(15, '08:00'), t(15, '09:00'), GREEN),
+    ev('e08', 'Palestra', t(15, '10:00'), t(15, '11:00'), BLUE),
+    ev('e09', 'Pranzo con Anna', t(15, '13:00'), t(15, '14:00'), RED),
+    ev('e10', 'Call fornitore bis', t(15, '16:00'), t(15, '17:00'), AMBER),
+    ev('e11', 'Cinema', t(15, '21:00'), t(15, '23:00'), GREEN),
+    ev('e12', 'Consegna progetto', '2026-12-18', '2026-12-19', RED),
+    ev('e13', 'Treno Milano', t(21, '08:10'), t(21, '11:00'), BLUE, { note: 'Carrozza 5\nPosto 12A' }),
+    ev('e14', '<img src=x onerror=alert(1)>', t(22, '10:00'), t(22, '11:00'), BLUE),
+    ev('e15', 'Vigilia', '2026-12-24', '2026-12-25', '#7986cb', { canEdit: false, calendarId: 'festivita' }),
+    ev('e16', 'Rinnovo PEC', '2026-12-28', '2026-12-29', AMBER),
+  ];
+  let state = {
+    status: 'ok',
+    lastSync: Date.parse('2026-12-01T09:58:00+01:00'),
+    events,
+    calendars: [],
+    range: { from: '2026-11-30', to: '2027-01-03' },
+  };
+  let listener = null;
+  let bgListener = null;
+  let noticeListener = null;
+  const calls = [];
+  const results = {}; // name -> queue of results to return
+  const DELAY = 300;
+  const call = (name, args, fallback) => {
+    calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
+    const q = results[name] || [];
+    const queued = q.length ? q.shift() : fallback;
+    // A queued {__delay, value} answers after its own delay.
+    const slow = queued && typeof queued === 'object' && '__delay' in queued;
+    const r = slow ? queued.value : queued;
+    return new Promise((resolve) => setTimeout(() => resolve(r), slow ? queued.__delay : DELAY));
+  };
+  window.__fake = {
+    calls,
+    results,
+    strings,
+    push(patch) { state = { ...state, ...patch }; if (listener) listener(structuredClone(state)); },
+    background(b) { if (bgListener) bgListener(b); },
+    notice(t) { if (noticeListener) noticeListener(t); },
+    callsOf(name) { return calls.filter((c) => c.name === name); },
+  };
+  window.calendarApi = {
+    getState: async () => structuredClone(state),
+    onState: (cb) => { listener = cb; },
+    getBackground: async () => 'solid',
+    onBackground: (cb) => { bgListener = cb; },
+    onNotice: (cb) => { noticeListener = cb; },
+    setEditing: async (v) => { calls.push({ name: 'setEditing', args: [v] }); },
+    setMonth: (year, month0) => call('setMonth', [year, month0], undefined),
+    chooseCredentials: () => call('chooseCredentials', [], { ok: true }),
+    signIn: () => call('signIn', [], { ok: true }),
+    create: (form, eventId) => call('create', [form, eventId], { ok: true }),
+    update: (e, form) => call('update', [e, form], { ok: true }),
+    remove: (e) => call('remove', [e], { ok: true }),
+    refresh: () => call('refresh', [], undefined),
+    timeZone: 'Europe/Rome',
+  };
+}
+
+// --- tiny test runner ---
+const failures = [];
+let passed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  FAIL ${name}\n       ${String(e && e.message || e).split('\n').join('\n       ')}`);
+  }
+}
+function eq(actual, expected, what = 'value') {
+  const a = JSON.stringify(actual), b = JSON.stringify(expected);
+  if (a !== b) throw new Error(`${what}: expected ${b}, got ${a}`);
+}
+function ok(cond, what) { if (!cond) throw new Error(what); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const server = await startServer();
+const base = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch();
+const context = await browser.newContext({
+  viewport: { width: 460, height: 600 }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT',
+});
+const page = await context.newPage();
+const consoleErrors = [];
+const consoleLogs = [];
+const dialogs = [];
+page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); else consoleLogs.push(m.text()); });
+page.on('pageerror', (e) => consoleErrors.push(String(e)));
+page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+await page.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+await page.addInitScript(installFake, S);
+
+const fake = (fn, arg) => page.evaluate(fn, arg);
+const push = (patch) => fake((p) => window.__fake.push(p), patch);
+const callsOf = (name) => fake((n) => window.__fake.callsOf(n), name);
+const queue = (name, result) => fake(([n, r]) => { (window.__fake.results[n] ||= []).push(r); }, [name, result]);
+const overlayOpen = () => page.locator('.overlay:not([hidden])').count().then((n) => n > 0);
+const cell = (date) => page.locator(`.c[data-date="${date}"]`);
+const labelsOn = (date) => cell(date).locator('.e:visible').allTextContents();
+async function closeOverlays() {
+  for (let i = 0; i < 5 && (await overlayOpen()); i++) await page.keyboard.press('Escape');
+}
+
+let exitCode = 1;
+try {
+  await page.goto(`${base}/src/renderer/index.html`);
+  await page.waitForSelector('.c', { timeout: 5000 });
+  // A desktop-like wallpaper behind the transparent window, for the screenshot only.
+  await page.evaluate(() => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; });
+
+  console.log('renderer');
+
+  await check('logs calendar-ready once', async () => {
+    await page.waitForTimeout(100);
+    eq(consoleLogs.filter((l) => l === 'calendar-ready').length, 1, 'calendar-ready logs');
+  });
+
+  await check('header reads "Dicembre 2026"', async () => {
+    eq(await page.locator('#month-title').textContent(), 'Dicembre 2026');
+  });
+
+  await check('35 day cells, Monday first, today outlined, outside days dimmed', async () => {
+    eq(await page.locator('.grid .c').count(), 35, 'cells');
+    eq(await page.locator('.grid .c').first().getAttribute('data-date'), '2026-11-30', 'first cell');
+    eq(await page.locator('.dn').allTextContents(), S.weekdays, 'weekday names');
+    eq(await page.locator('.c.t').getAttribute('data-date'), '2026-12-01', 'today');
+    const outline = await cell('2026-12-01').evaluate((el) => getComputedStyle(el).outlineColor);
+    eq(outline, 'rgb(10, 92, 255)', 'today outline');
+    const op = await cell('2026-11-30').evaluate((el) => getComputedStyle(el).opacity);
+    eq(op, '0.4', 'outside-month opacity');
+  });
+
+  await check('event labels use the event colour', async () => {
+    const bg = await cell('2026-12-02').locator('.e').first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    eq(bg, 'rgb(230, 38, 31)', 'label colour');
+    const fg = await cell('2026-12-02').locator('.e').first().evaluate((el) => getComputedStyle(el).color);
+    eq(fg, 'rgb(255, 255, 255)', 'label text');
+  });
+
+  await check('fits the 460x600 window without page scroll', async () => {
+    const s = await page.evaluate(() => ({ h: document.scrollingElement.scrollHeight, w: document.scrollingElement.scrollWidth }));
+    ok(s.h <= 600 && s.w <= 460, `page is ${s.w}x${s.h}`);
+  });
+
+  await check('upcoming list shows 3 rows', async () => {
+    const rows = await page.locator('.list .row').allTextContents();
+    eq(rows.length, 3, 'rows');
+    ok(rows[0].includes('Dentista') && rows[0].includes('09:30'), `first row: ${rows[0]}`);
+    ok(rows[1].includes('Riunione cliente'), `second row: ${rows[1]}`);
+  });
+
+  await check('status line reads "Aggiornato alle 09:58"', async () => {
+    eq((await page.locator('#status').textContent()).trim(), fmt(S.updatedAt, { t: '09:58' }));
+  });
+
+  await check('screenshot out/widget.png', async () => {
+    await fs.mkdir(OUT, { recursive: true });
+    await page.screenshot({ path: path.join(OUT, 'widget.png') });
+  });
+
+  await check('transparent background: no panel, light text, readable cards and labels', async () => {
+    const css = (sel, prop) => page.locator(sel).first().evaluate((n, p) => getComputedStyle(n)[p], prop);
+    const alpha = (c) => { const m = c.match(/^rgba\(.*, ([\d.]+)\)$/); return m ? Number(m[1]) : 1; };
+    ok(alpha(await css('.wid', 'backgroundColor')) >= 0.9, 'solid panel at start');
+    await fake(() => window.__fake.background('clear'));
+    const panel = alpha(await css('.wid', 'backgroundColor'));
+    // Not exactly 0: Windows may let clicks fall through fully transparent pixels.
+    ok(panel > 0 && panel <= 0.02, `panel alpha ${panel}`);
+    eq(await css('.wid', 'boxShadow'), 'none', 'panel shadow');
+    eq(await css('#month-title', 'color'), 'rgb(255, 255, 255)', 'title colour');
+    await page.screenshot({ path: path.join(OUT, 'widget-clear.png') });
+    await page.locator('#add').click();
+    eq(await css('.pop', 'backgroundColor'), 'rgb(255, 255, 255)', 'card background');
+    eq(await css('.pop h2', 'color'), 'rgb(17, 20, 24)', 'card text');
+    eq(await css('.pop', 'textShadow'), 'none', 'card text shadow');
+    await page.locator('.pop').evaluate((n) => Promise.all(n.getAnimations().map((x) => x.finished)));
+    await page.screenshot({ path: path.join(OUT, 'widget-clear-form.png') });
+    await page.locator('.pop').getByRole('button', { name: S.cancel }).click();
+    eq(await overlayOpen(), false, 'card closed');
+    await fake(() => window.__fake.background('light'));
+    const light = alpha(await css('.wid', 'backgroundColor'));
+    ok(light > 0.3 && light < 0.8, `light panel alpha ${light}`);
+    await page.screenshot({ path: path.join(OUT, 'widget-light.png') });
+    await fake(() => window.__fake.background('solid'));
+  });
+
+  await check('5-event day shows 3 labels and "+2 altri"; clicking lists 5', async () => {
+    eq((await labelsOn('2026-12-15')).length, 3, 'labels');
+    eq(await cell('2026-12-15').locator('.more').textContent(), '+2 altri');
+    await cell('2026-12-15').locator('.more').click();
+    eq(await page.locator('.day-list .item').count(), 5, 'day list items');
+    ok(await overlayOpen(), 'overlay open');
+    await closeOverlays();
+    ok(!(await overlayOpen()), 'overlay closed by Escape');
+  });
+
+  await check('all-day event on 4, 5, 6 and not on 7', async () => {
+    for (const d of ['2026-12-04', '2026-12-05', '2026-12-06']) {
+      ok((await labelsOn(d)).includes('Ferie in montagna'), `missing on ${d}`);
+    }
+    ok(!(await labelsOn('2026-12-07')).includes('Ferie in montagna'), 'present on 7');
+  });
+
+  await check('event text is literal (no HTML injection)', async () => {
+    eq(await labelsOn('2026-12-22'), ['<img src=x onerror=alert(1)>'], 'label text');
+    eq(await page.locator('.grid img').count(), 0, 'img elements');
+    eq(dialogs, [], 'dialogs');
+  });
+
+  await check('click on day 10 opens the form with date 2026-12-10', async () => {
+    await cell('2026-12-10').click({ position: { x: 30, y: 40 } });
+    ok(await page.locator('form.event-form').isVisible(), 'form visible');
+    eq(await page.locator('#f-date').inputValue(), '2026-12-10', 'date');
+    eq(await page.locator('#f-end-date').inputValue(), '2026-12-10', 'end date');
+    eq(await page.locator('.pop h2').textContent(), S.newEvent, 'heading');
+  });
+
+  await check('form fits inside the window; screenshot out/widget-form.png', async () => {
+    const box = await page.locator('.pop').boundingBox();
+    ok(box.y >= 0 && box.y + box.height <= 600 && box.x >= 0 && box.x + box.width <= 460, `pop box ${JSON.stringify(box)}`);
+    await page.locator('#f-title').fill('Riunione con il commercialista');
+    await page.locator('#f-start').fill('16:00');
+    await page.locator('#f-end').fill('17:00');
+    await page.locator('#f-note').fill('Portare le ricevute');
+    await page.waitForTimeout(200); // let the pop-in animation finish
+    await page.screenshot({ path: path.join(OUT, 'widget-form.png') });
+    await page.locator('#f-title').fill('');
+  });
+
+  await check('"Tutto il giorno" hides the times', async () => {
+    ok(await page.locator('#f-start').isVisible(), 'start visible');
+    await page.locator('#f-all-day').check();
+    ok(!(await page.locator('#f-start').isVisible()), 'start hidden');
+    ok(!(await page.locator('#f-end').isVisible()), 'end hidden');
+    await page.locator('#f-all-day').uncheck();
+    ok(await page.locator('#f-start').isVisible(), 'start visible again');
+  });
+
+  await check('empty title shows "Scrivi un titolo" and does not call create', async () => {
+    await page.locator('#f-save').click();
+    eq(await page.locator('.pop .err').textContent(), 'Scrivi un titolo');
+    eq((await callsOf('create')).length, 0, 'create calls');
+  });
+
+  await check('end time before start shows the time error', async () => {
+    await page.locator('#f-title').fill('Prova');
+    await page.locator('#f-start').fill('11:00');
+    await page.locator('#f-end').fill('10:00');
+    await page.locator('#f-save').click();
+    eq(await page.locator('.pop .err').textContent(), S.errTime);
+    await page.locator('#f-end').fill('12:00');
+  });
+
+  await check('double-click "Salva" calls create exactly once, shows "Salvataggio…", closes', async () => {
+    await page.locator('#f-title').fill('Riunione con il commercialista');
+    await page.locator('#f-save').dblclick();
+    eq(await page.locator('#f-save').textContent(), S.saving, 'saving label');
+    ok(await page.locator('#f-save').isDisabled(), 'save disabled while saving');
+    await sleep(700);
+    const calls = await callsOf('create');
+    eq(calls.length, 1, 'create calls');
+    const [form, eventId] = calls[0].args;
+    eq([form.title, form.date, form.endDate, form.allDay, form.startTime, form.endTime],
+      ['Riunione con il commercialista', '2026-12-10', '2026-12-10', false, '11:00', '12:00'], 'form');
+    ok(/^[0-9a-v]{26}$/.test(eventId), `event id ${eventId}`);
+    ok(!(await overlayOpen()), 'overlay closed');
+  });
+
+  await check('retry after an error reuses the same event id', async () => {
+    await queue('create', { ok: false, error: S.saveUncertain });
+    await page.locator('#add').click();
+    eq(await page.locator('#f-date').inputValue(), '2026-12-01', 'default date = today');
+    await page.locator('#f-title').fill('Spesa');
+    await page.locator('#f-all-day').check();
+    await page.locator('#f-end-date').fill('2026-12-02');
+    await page.locator('#f-save').click();
+    await page.waitForFunction(() => document.querySelector('.pop .err')?.textContent !== '');
+    eq(await page.locator('.pop .err').textContent(), S.saveUncertain, 'error shown');
+    ok(await page.locator('#f-save').isEnabled(), 'save enabled again');
+    eq(await page.locator('#f-save').textContent(), S.save, 'save label back');
+    await page.locator('#f-save').click();
+    await sleep(500);
+    const calls = (await callsOf('create')).slice(1);
+    eq(calls.length, 2, 'create calls');
+    eq(calls[0].args[1], calls[1].args[1], 'same event id');
+    eq([calls[1].args[0].allDay, calls[1].args[0].endDate], [true, '2026-12-02'], 'all-day form');
+    ok(!(await overlayOpen()), 'overlay closed');
+  });
+
+  await check('a new form gets a new event id', async () => {
+    await page.locator('#add').click();
+    await page.locator('#f-title').fill('Altro');
+    await page.locator('#f-save').click();
+    await sleep(500);
+    const ids = (await callsOf('create')).map((c) => c.args[1]);
+    ok(ids[3] && ids[3] !== ids[2] && ids[2] !== ids[0], `ids ${ids}`);
+  });
+
+  await check('click on a label opens the detail; note keeps newlines', async () => {
+    await cell('2026-12-21').locator('.e').first().click();
+    eq(await page.locator('.detail h2').textContent(), 'Treno Milano', 'title');
+    eq(await page.locator('.detail .note').textContent(), 'Carrozza 5\nPosto 12A', 'note');
+    eq(await page.locator('.detail .note').evaluate((el) => getComputedStyle(el).whiteSpace), 'pre-wrap', 'white-space');
+    ok((await page.locator('.detail .when').textContent()).includes('08:10'), 'time shown');
+    await closeOverlays();
+  });
+
+  await check('edit an event calls update with the original event', async () => {
+    await cell('2026-12-03').locator('.e').first().click();
+    eq(await page.locator('.detail .where').textContent(), 'Fiumicino, terminal 1', 'location');
+    await page.locator('#d-edit').click();
+    eq(await page.locator('.pop h2').textContent(), S.editEvent, 'heading');
+    eq(await page.locator('#f-title').inputValue(), 'Volo Roma', 'title');
+    eq(await page.locator('#f-start').inputValue(), '07:45', 'start');
+    await page.locator('#f-title').fill('Volo per Roma');
+    await page.locator('#f-save').click();
+    await sleep(500);
+    const calls = await callsOf('update');
+    eq(calls.length, 1, 'update calls');
+    eq([calls[0].args[0].id, calls[0].args[1].title, calls[0].args[1].date], ['e03', 'Volo per Roma', '2026-12-03'], 'args');
+    ok(!(await overlayOpen()), 'overlay closed');
+  });
+
+  await check('a form ignores Escape and backdrop clicks; "Annulla" closes it', async () => {
+    await cell('2026-12-10').click({ position: { x: 30, y: 40 } });
+    await page.locator('#f-title').fill('Bozza importante');
+    await page.keyboard.press('Escape');
+    ok(await page.locator('form.event-form').isVisible(), 'form still open after Escape');
+    await page.locator('#overlay').click({ position: { x: 2, y: 2 } });
+    ok(await page.locator('form.event-form').isVisible(), 'form still open after a backdrop click');
+    eq(await page.locator('#f-title').inputValue(), 'Bozza importante', 'typed text kept');
+    await page.locator('#f-cancel').click();
+    ok(!(await overlayOpen()), 'closed by Annulla');
+  });
+
+  await check('an edit form opened from a detail also ignores Escape; Annulla goes back', async () => {
+    await cell('2026-12-21').locator('.e').first().click();
+    await page.locator('#d-edit').click();
+    await page.keyboard.press('Escape');
+    eq(await page.locator('.pop h2').textContent(), S.editEvent, 'still editing');
+    await page.locator('#f-cancel').click();
+    eq(await page.locator('.detail h2').textContent(), 'Treno Milano', 'back to detail');
+    await page.locator('#overlay').click({ position: { x: 2, y: 2 } });
+    ok(!(await overlayOpen()), 'a detail still closes on a backdrop click');
+  });
+
+  await check('"+ Evento" does nothing while an overlay is open', async () => {
+    await cell('2026-12-21').locator('.e').first().click();
+    await page.locator('#add').click();
+    eq(await page.locator('.pop h2').textContent(), 'Treno Milano', 'detail still shown');
+    eq(await page.locator('form.event-form').count(), 0, 'no form');
+    await closeOverlays();
+    await cell('2026-12-10').click({ position: { x: 30, y: 40 } });
+    await page.locator('#f-title').fill('Non perdere');
+    await page.locator('#add').click();
+    eq(await page.locator('#f-title').inputValue(), 'Non perdere', 'form not replaced');
+    eq(await page.locator('#f-date').inputValue(), '2026-12-10', 'same date');
+    await page.locator('#f-cancel').click();
+    ok(!(await overlayOpen()), 'closed');
+  });
+
+  await check('read-only event hides "Modifica" and "Elimina"', async () => {
+    await cell('2026-12-24').locator('.e').first().click();
+    eq(await page.locator('.detail h2').textContent(), 'Vigilia');
+    ok(!(await page.locator('#d-edit').isVisible()), 'edit hidden');
+    ok(!(await page.locator('#d-delete').isVisible()), 'delete hidden');
+    await closeOverlays();
+  });
+
+  await check('delete asks inside the overlay, then calls remove once', async () => {
+    await cell('2026-12-01').locator('.e').first().click();
+    await page.locator('#d-delete').click();
+    eq(await page.locator('.confirm p').textContent(), S.confirmDelete, 'question');
+    await page.locator('#c-no').click();
+    eq(await page.locator('.detail h2').textContent(), 'Dentista', 'back to detail');
+    await page.locator('#d-delete').click();
+    await page.locator('#c-yes').dblclick();
+    await sleep(500);
+    const calls = await callsOf('remove');
+    eq(calls.length, 1, 'remove calls');
+    eq(calls[0].args[0].id, 'e01', 'removed event');
+    ok(!(await overlayOpen()), 'overlay closed');
+    eq(dialogs, [], 'no native dialogs');
+  });
+
+  await check('arrows call setMonth and re-render; "Oggi" jumps back', async () => {
+    ok(!(await page.locator('#today').isVisible()), 'Oggi hidden on current month');
+    await page.locator('#next').click();
+    eq(await page.locator('#month-title').textContent(), 'Gennaio 2027');
+    eq((await callsOf('setMonth')).at(-1).args, [2027, 0], 'setMonth next');
+    eq(await page.locator('.grid .c').first().getAttribute('data-date'), '2026-12-28', 'first cell');
+    ok(await page.locator('#today').isVisible(), 'Oggi visible');
+    await page.locator('#prev').click();
+    await page.locator('#prev').click();
+    eq(await page.locator('#month-title').textContent(), 'Novembre 2026');
+    eq((await callsOf('setMonth')).at(-1).args, [2026, 10], 'setMonth prev');
+    await page.locator('#today').click();
+    eq(await page.locator('#month-title').textContent(), 'Dicembre 2026');
+    eq((await callsOf('setMonth')).at(-1).args, [2026, 11], 'setMonth today');
+    ok(!(await page.locator('#today').isVisible()), 'Oggi hidden again');
+  });
+
+  await check('re-renders on a pushed state', async () => {
+    await push({ events: [] });
+    eq(await page.locator('.grid .e').count(), 0, 'labels after empty push');
+    eq(await page.locator('.list').textContent(), S.noUpcoming, 'empty upcoming');
+    const events = await fake(() => window.calendarApi.getState().then((s) => s.events));
+    eq(events.length, 0, 'fake state');
+  });
+
+  await check('offline: "+ Evento" disabled, status "Non aggiornato da 09:30"', async () => {
+    await page.reload();
+    await page.waitForSelector('.c');
+    await push({ status: 'offline', lastSync: Date.parse('2026-12-01T09:30:00+01:00') });
+    ok(await page.locator('#add').isDisabled(), 'add disabled');
+    eq(await page.locator('#add').getAttribute('title'), S.needInternet, 'add title');
+    eq((await page.locator('#status').textContent()).trim(), 'Non aggiornato da 09:30');
+    await cell('2026-12-10').click({ position: { x: 30, y: 40 } });
+    ok(!(await overlayOpen()), 'no form while offline');
+    await cell('2026-12-03').locator('.e').first().click();
+    ok(await page.locator('#d-edit').isDisabled(), 'edit disabled');
+    ok(await page.locator('#d-delete').isDisabled(), 'delete disabled');
+    eq(await page.locator('#d-edit').getAttribute('title'), S.needInternet, 'edit title');
+    await push({ status: 'ok' });
+    ok(await page.locator('#d-edit').isEnabled(), 'edit enabled when back online');
+    await closeOverlays();
+    await push({ status: 'offline', lastSync: null });
+    eq((await page.locator('#status').textContent()).trim(), S.needInternet, 'never synced');
+  });
+
+  await check('auth: prominent "Riaccedi a Google" calls signIn; "Riapri il browser" while waiting', async () => {
+    await push({ status: 'auth' });
+    ok(await page.locator('#reauth').isVisible(), 'button visible');
+    eq(await page.locator('#reauth').textContent(), 'Riaccedi a Google');
+    ok(await page.locator('#add').isDisabled(), 'add disabled');
+    await queue('signIn', { ok: false });
+    await queue('signIn', { __delay: 600, value: { ok: false, error: S.apiDisabled } });
+    await page.locator('#reauth').click();
+    eq(await page.locator('#reauth').textContent(), S.reopenBrowser, 'waiting label');
+    ok(await page.locator('#reauth').isEnabled(), 'still clickable while waiting');
+    await page.locator('#reauth').click();
+    await sleep(400); // the first (superseded) answer is back, the second is not
+    eq(await page.locator('#reauth').textContent(), S.reopenBrowser, 'older result ignored');
+    await sleep(500);
+    eq(await page.locator('#reauth').textContent(), S.signInAgain, 'label back');
+    eq(await page.locator('#status .err').textContent(), S.apiDisabled, 'error shown');
+    eq((await callsOf('signIn')).length, 2, 'signIn calls');
+  });
+
+  await check('setup: welcome + choose credentials; cancel shows nothing; errors inline', async () => {
+    await push({ status: 'setup', events: [], lastSync: null });
+    eq(await page.locator('.gate p').textContent(), S.welcome, 'welcome');
+    await queue('chooseCredentials', { ok: false, canceled: true });
+    await page.locator('#choose').click();
+    await sleep(400);
+    eq(await page.locator('.gate .err').textContent(), '', 'no error on cancel');
+    ok(await page.locator('#choose').isEnabled(), 'button enabled again');
+    await queue('chooseCredentials', { ok: false, error: S.badCredentials });
+    await page.locator('#choose').click();
+    await sleep(400);
+    eq(await page.locator('.gate .err').textContent(), S.badCredentials, 'error inline');
+    await page.keyboard.press('Escape');
+    ok(await page.locator('#choose').isVisible(), 'setup cannot be dismissed');
+  });
+
+  await check('signin: "Usa un altro file delle credenziali" calls chooseCredentials', async () => {
+    await push({ status: 'signin' });
+    ok(!(await page.locator('#choose').isVisible()), 'setup gone');
+    eq(await page.locator('#other-credentials').textContent(), S.otherCredentials, 'link text');
+    const before = (await callsOf('chooseCredentials')).length;
+    await queue('chooseCredentials', { ok: false, error: S.badCredentials });
+    await page.locator('#other-credentials').click();
+    await sleep(400);
+    eq((await callsOf('chooseCredentials')).length, before + 1, 'chooseCredentials calls');
+    eq(await page.locator('.gate .err').textContent(), S.badCredentials, 'error inline');
+    ok(await page.locator('#signin').isVisible(), 'still on the sign-in gate');
+  });
+
+  await check('signin: "Accedi a Google" stays clickable as "Riapri il browser"; only the latest answer counts', async () => {
+    eq(await page.locator('#signin').textContent(), S.signIn);
+    const before = (await callsOf('signIn')).length;
+    await queue('signIn', { ok: false }); // superseded by the second click
+    await queue('signIn', { __delay: 600, value: { ok: false, error: S.missingScope } });
+    await page.locator('#signin').click();
+    eq(await page.locator('#signin').textContent(), S.reopenBrowser, 'waiting label');
+    ok(await page.locator('#signin').isEnabled(), 'still clickable');
+    eq(await page.locator('.gate .hint').textContent(), S.signingIn, 'hint');
+    ok(await page.locator('.gate .hint').isVisible(), 'hint visible');
+    await page.locator('#signin').click();
+    await sleep(400);
+    eq(await page.locator('#signin').textContent(), S.reopenBrowser, 'older result ignored');
+    await sleep(500);
+    eq(await page.locator('#signin').textContent(), S.signIn, 'label back');
+    ok(!(await page.locator('.gate .hint').isVisible()), 'hint hidden');
+    eq(await page.locator('.gate .err').textContent(), S.missingScope, 'error shown');
+    eq((await callsOf('signIn')).length, before + 2, 'signIn calls');
+    await page.locator('#signin').click();
+    await sleep(400);
+    await push({ status: 'ok', lastSync: Date.parse('2026-12-01T09:58:00+01:00') });
+    ok(!(await page.locator('#signin').isVisible()), 'gate gone when ok');
+  });
+
+  await check('strings for the sign-in gate', async () => {
+    eq([S.otherCredentials, S.reopenBrowser], ['Usa un altro file delle credenziali', 'Riapri il browser']);
+  });
+
+  await check('min width 380: still fits without page scroll', async () => {
+    await page.setViewportSize({ width: 380, height: 600 });
+    await page.waitForTimeout(100);
+    const s = await page.evaluate(() => ({ h: document.scrollingElement.scrollHeight, w: document.scrollingElement.scrollWidth }));
+    ok(s.h <= 600 && s.w <= 380, `page is ${s.w}x${s.h}`);
+    const head = await page.locator('.whead').boundingBox();
+    ok(head.height < 40, `header wraps (${head.height}px)`);
+    for (let i = 0; i < 9; i++) await page.locator('#next').click(); // Settembre 2027: longest title, "Oggi" shown
+    eq(await page.locator('#month-title').textContent(), 'Settembre 2027');
+    const cut = await page.locator('#month-title').evaluate((el) => el.scrollWidth > el.clientWidth);
+    ok(!cut, 'month title truncated at 380px');
+  });
+
+  await check('small window: short title, event bars, day list on click, reachable buttons', async () => {
+    for (const [width, height] of [[260, 380], [240, 260]]) {
+      const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+      const p2 = await ctx2.newPage();
+      p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+      await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+      await p2.addInitScript(installFake, S);
+      await p2.goto(`${base}/src/renderer/index.html`);
+      await p2.waitForSelector('.c');
+      const at = `${width}x${height}`;
+      const inside = async (loc, what) => {
+        const b = await loc.boundingBox();
+        ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, `${what} outside at ${at}: ${JSON.stringify(b)}`);
+      };
+      eq(await p2.locator('#month-title').textContent(), 'Dic 2026', 'title');
+      eq(await p2.locator('#add').textContent(), '+', 'add button');
+      eq(await p2.locator('#add').getAttribute('aria-label'), S.newEvent, 'add button name');
+      if (height >= 290) {
+        const rows = await p2.locator('.list .row').allTextContents();
+        ok(rows.length >= 4, `only ${rows.length} upcoming rows`);
+        ok(rows[0].startsWith(S.today) && rows[0].includes('Dentista'), `first row: ${rows[0]}`);
+        await inside(p2.locator('.list .row').last(), 'last upcoming row');
+      }
+      await inside(p2.locator('#status'), 'status line');
+      await inside(p2.locator('.grid .c').last(), 'last day');
+      const bars = p2.locator('.c[data-date="2026-12-15"] .e:visible');
+      ok((await bars.count()) >= 1, `no event bars at ${at}`);
+      ok((await bars.first().boundingBox()).height <= 6, 'bars are thin');
+      await p2.evaluate(() => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.background('clear'); });
+      await p2.screenshot({ path: path.join(OUT, `widget-${at}.png`) });
+      await p2.locator('#next').click();
+      const cut = await p2.locator('#month-title').evaluate((n) => n.scrollWidth > n.clientWidth);
+      ok(!cut, `title cut at ${at} with "Oggi" shown`);
+      await inside(p2.locator('#add'), 'add button');
+      await p2.locator('#today').click();
+      await p2.locator('.c[data-date="2026-12-15"]').click();
+      eq(await p2.locator('.day-list .item').count(), 5, 'day list rows');
+      await inside(p2.locator('#l-add'), 'day list add');
+      await p2.locator('.pop').getByRole('button', { name: S.close }).click();
+      await p2.locator('.c[data-date="2026-12-16"]').click();
+      await p2.locator('.pop').evaluate((n) => Promise.all(n.getAnimations().map((x) => x.finished)));
+      await inside(p2.locator('.event-form').getByRole('button', { name: S.save }), 'save button');
+      const wide = await p2.locator('.pop').evaluate((n) => n.scrollWidth > n.clientWidth);
+      ok(!wide, `form scrolls sideways at ${at}`);
+      await p2.screenshot({ path: path.join(OUT, `form-${at}.png`) });
+      await ctx2.close();
+    }
+  });
+
+  await check('update news replaces the status line for a while; an open form is reported', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 460, height: 600 }, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+    const p2 = await ctx2.newPage();
+    p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+    await p2.clock.install({ time: new Date('2026-12-01T10:00:00+01:00') });
+    await p2.addInitScript(installFake, S);
+    await p2.goto(`${base}/src/renderer/index.html`);
+    await p2.waitForSelector('.c');
+    await p2.evaluate(() => window.__fake.notice('Scarico la versione 9.9.9: 5%'));
+    eq(await p2.locator('#status').textContent(), 'Scarico la versione 9.9.9: 5%', 'notice');
+    await p2.evaluate(() => window.__fake.push({}));
+    eq(await p2.locator('#status').textContent(), 'Scarico la versione 9.9.9: 5%', 'notice after a refresh');
+    await p2.clock.runFor(13_000);
+    eq(await p2.locator('#status').textContent(), fmt(S.updatedAt, { t: '09:58' }), 'status again');
+    const told = () => p2.evaluate(() => window.__fake.callsOf('setEditing').map((c) => c.args[0]));
+    eq(await told(), [], 'nothing reported yet');
+    await p2.locator('#add').click();
+    eq(await told(), [true], 'form open');
+    await p2.locator('.pop').getByRole('button', { name: S.cancel }).click();
+    eq(await told(), [true, false], 'form closed');
+    await ctx2.close();
+  });
+
+  await check('at midnight on the last day the shown current month moves on; another month stays', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 460, height: 600 }, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+    const p2 = await ctx2.newPage();
+    p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+    await p2.clock.install({ time: new Date('2026-12-31T23:59:30+01:00') });
+    await p2.addInitScript(installFake, S);
+    await p2.goto(`${base}/src/renderer/index.html`);
+    await p2.waitForSelector('.c');
+    eq(await p2.locator('#month-title').textContent(), 'Dicembre 2026', 'before');
+    await p2.clock.runFor(61_000);
+    eq(await p2.locator('#month-title').textContent(), 'Gennaio 2027', 'after midnight');
+    const sm = await p2.evaluate(() => window.__fake.callsOf('setMonth'));
+    eq(sm.at(-1).args, [2027, 0], 'setMonth');
+    ok(!(await p2.locator('#today').isVisible()), 'Oggi hidden');
+    await p2.locator('#prev').click();
+    await p2.clock.setSystemTime(new Date('2027-01-31T23:59:30+01:00'));
+    await p2.clock.runFor(61_000);
+    eq(await p2.locator('#month-title').textContent(), 'Dicembre 2026', 'a month the user chose stays');
+    await ctx2.close();
+  });
+
+  await check('no console errors (CSP included)', async () => {
+    eq(consoleErrors, [], 'console errors');
+  });
+
+  exitCode = failures.length ? 1 : 0;
+} catch (e) {
+  console.error(e);
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(`\n${passed} passed, ${failures.length} failed`);
+process.exit(exitCode);

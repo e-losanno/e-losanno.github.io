@@ -1,0 +1,49 @@
+# Builds the widget and releases it here. The installed widgets look at the
+# latest release of this repository and update themselves.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: ['widget/package.json']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: widget
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: widget/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win --publish never
+      - name: Create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          EXE="dist/WidgetCalendario-Setup-${VERSION}.exe"
+          grep -q "^version: ${VERSION}$" dist/latest.yml
+          test -f "$EXE" && test -f "$EXE.blockmap"
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "v$VERSION is already released: raise the version in package.json" >&2
+            exit 1
+          fi
+          # Stays a draft until every file is there, so no widget sees half a release.
+          gh release create "v$VERSION" "$EXE" "$EXE.blockmap" dist/latest.yml \
+            --target "$GITHUB_SHA" --title "Widget Calendario $VERSION" --latest \
+            --notes "Scarica WidgetCalendario-Setup-${VERSION}.exe e fai doppio clic. Se hai già il widget (dalla versione 0.3.0) si aggiorna da solo."

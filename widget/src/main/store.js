@@ -1,0 +1,63 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+export class Store {
+  constructor(dir, crypto) {
+    this.dir = dir;
+    this.crypto = crypto;
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  _path(name) {
+    return path.join(this.dir, name);
+  }
+
+  _write(name, data) {
+    const file = this._path(name);
+    fs.mkdirSync(this.dir, { recursive: true });
+    fs.writeFileSync(file + '.tmp', data);
+    fs.renameSync(file + '.tmp', file);
+  }
+
+  _readJson(name) {
+    try {
+      return JSON.parse(fs.readFileSync(this._path(name), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  getSettings() {
+    const s = this._readJson('settings.json');
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  }
+
+  setSettings(patch) {
+    this._write('settings.json', JSON.stringify({ ...this.getSettings(), ...patch }));
+  }
+
+  getCache() {
+    const c = this._readJson('cache.json');
+    return c && typeof c === 'object' ? c : null;
+  }
+
+  setCache(c) {
+    this._write('cache.json', JSON.stringify(c));
+  }
+
+  getSecret(name) {
+    try {
+      return JSON.parse(this.crypto.decrypt(fs.readFileSync(this._path(`${name}.bin`))));
+    } catch {
+      return null;
+    }
+  }
+
+  setSecret(name, obj) {
+    this._write(`${name}.bin`, this.crypto.encrypt(JSON.stringify(obj)));
+  }
+
+  clearSecret(name) {
+    fs.rmSync(this._path(`${name}.bin`), { force: true });
+  }
+}

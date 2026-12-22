@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="it" data-bg="clear">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calendario</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main class="wid" id="widget">
+    <header class="whead">
+      <h1 id="month-title"></h1>
+      <nav class="nav">
+        <button type="button" id="today" class="today" hidden></button>
+        <button type="button" id="prev" class="arrow">‹</button>
+        <button type="button" id="next" class="arrow">›</button>
+        <button type="button" id="add" class="add" disabled></button>
+      </nav>
+    </header>
+    <div class="body">
+      <div class="dnames" id="dnames"></div>
+      <div class="grid" id="grid"></div>
+      <section class="list" id="upcoming"></section>
+      <footer class="status" id="status" aria-live="polite"></footer>
+      <div class="overlay" id="overlay" hidden></div>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,2 @@
+# The site is only the pages at the root; the program is not part of it.
+exclude: [widget]

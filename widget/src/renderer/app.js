@@ -1,0 +1,646 @@
+// Widget UI (bozza A, "Mese grande"). Talks to the main process only through
+// window.calendarApi. All event-derived text goes through textContent.
+import S, { fmt } from '../shared/strings.js';
+import { buildMonthGrid, nextEvents } from '../shared/month.js';
+import { validateForm, eventToForm } from '../shared/form.js';
+import { toBackground } from '../shared/background.js';
+import { newEventId, localDay, eventDays } from '../shared/events.js';
+
+const api = window.calendarApi;
+const tz = (api && api.timeZone) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+const $ = (id) => document.getElementById(id);
+
+const NOTICE_MS = 12_000;
+const UPCOMING_ROWS = 3;
+const UPCOMING_ROWS_SMALL = 8; // as many of these as fit
+/** Small window: day numbers with event bars, and the list below. Same limit as in styles.css. */
+const small = window.matchMedia('(max-width: 379px)');
+const GATES = new Set(['setup', 'signin']);
+const DEFAULT_COLOR = '#0a5cff';
+
+/** @type {{status: string, lastSync: number|null, events: object[]}} */
+let state = { status: 'ok', lastSync: null, events: [] };
+let view = monthOf(today());
+/** Overlay views, topmost last. Each is a function that builds its card. */
+let stack = [];
+/** Status of the gate card currently shown ('setup' | 'signin' | null). */
+let gateShown = null;
+/** A create/update/remove or credentials-dialog call is in flight. */
+let busy = false;
+/** Sign-in from the status line ("Riaccedi"): waiting for the browser, last error. */
+let reauth = { waiting: false, error: '' };
+/** Increases on every sign-in click: only the latest attempt may update the UI. */
+let signInSeq = 0;
+/** News about app updates, shown for a while in place of the status line. */
+let notice = '';
+let noticeTimer = null;
+let editingTold = false;
+
+// --- small helpers ---
+
+function today() {
+  return localDay(Date.now(), tz);
+}
+
+function monthOf(dateStr) {
+  return { year: Number(dateStr.slice(0, 4)), month0: Number(dateStr.slice(5, 7)) - 1 };
+}
+
+const writable = () => state.status === 'ok';
+
+/** createElement with class, text and attributes; never parses HTML. */
+function el(tag, opts = {}, ...children) {
+  const node = document.createElement(tag);
+  if (opts.cls) node.className = opts.cls;
+  if (opts.text !== undefined) node.textContent = opts.text;
+  for (const [k, v] of Object.entries(opts.attrs || {})) node.setAttribute(k, v);
+  if (opts.on) for (const [k, v] of Object.entries(opts.on)) node.addEventListener(k, v);
+  for (const c of children) if (c) node.append(c);
+  return node;
+}
+
+function button(text, cls, onClick, attrs = {}) {
+  return el('button', { cls, text, attrs: { type: 'button', ...attrs }, on: { click: onClick } });
+}
+
+/** Marks a button as a write action: disabled (with a hint) unless online and idle. */
+function writeAction(btn) {
+  btn.dataset.write = '1';
+  return btn;
+}
+
+function syncWriteButtons() {
+  for (const b of document.querySelectorAll('[data-write]')) {
+    b.disabled = !writable() || busy;
+    if (writable()) b.removeAttribute('title');
+    else b.title = S.needInternet;
+  }
+  $('grid').classList.toggle('ro', !writable());
+}
+
+const safeColor = (color) => (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color || '') ? color : DEFAULT_COLOR);
+
+/** Paints an element in the event colour; very light colours get dark text. */
+function paint(node, color) {
+  const c = safeColor(color);
+  node.style.setProperty('--c', c);
+  const hex = c.length === 4 ? c.slice(1).split('').map((x) => x + x).join('') : c.slice(1);
+  const lin = (i) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+  node.classList.toggle('dark', lum > 0.5);
+}
+
+const timeFmt = new Intl.DateTimeFormat('it-IT', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function hhmm(ms) {
+  const p = Object.fromEntries(timeFmt.formatToParts(ms).map((x) => [x.type, x.value]));
+  return `${p.hour}:${p.minute}`;
+}
+
+const dowOf = (dateStr) => (new Date(Date.parse(dateStr + 'T12:00:00Z')).getUTCDay() + 6) % 7; // Monday = 0
+
+/** "Lun 4", or "Lun 4 gen" outside the current month. */
+function shortDay(dateStr) {
+  const d = Number(dateStr.slice(8));
+  const label = `${S.weekdaysShort[dowOf(dateStr)]} ${d}`;
+  return dateStr.slice(0, 7) === today().slice(0, 7) ? label : `${label} ${S.monthsShort[Number(dateStr.slice(5, 7)) - 1]}`;
+}
+
+/** "Giovedì 10 dicembre" (with the year when it is not this year). */
+function longDay(dateStr, capital = true) {
+  const withYear = dateStr.slice(0, 4) !== today().slice(0, 4);
+  const s = new Intl.DateTimeFormat('it-IT', {
+    timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}),
+  }).format(Date.parse(dateStr + 'T12:00:00Z'));
+  return capital ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+function whenText(ev) {
+  if (ev.allDay) {
+    const days = eventDays(ev, tz);
+    const first = days[0], last = days[days.length - 1];
+    return first === last ? `${longDay(first)} · ${S.allDay}` : `${longDay(first)} – ${longDay(last, false)} · ${S.allDay}`;
+  }
+  const f = eventToForm(ev, tz);
+  return f.date === f.endDate
+    ? `${longDay(f.date)} · ${f.startTime}–${f.endTime}`
+    : `${longDay(f.date)}, ${f.startTime} – ${longDay(f.endDate, false)}, ${f.endTime}`;
+}
+
+/** Start time for a list row, or '' for all-day events and events that started on an earlier day. */
+function rowTime(ev, day) {
+  if (ev.allDay) return '';
+  const start = Date.parse(ev.start);
+  return localDay(start, tz) === day ? hhmm(start) : '';
+}
+
+/** A clickable list row: a bold left column and the coloured event text. */
+function eventRow(ev, left, text) {
+  const tx = el('span', { cls: 'tx', text });
+  tx.style.setProperty('--c', safeColor(ev.color));
+  return el('button', { cls: 'row', attrs: { type: 'button' }, on: { click: () => openView(detailView(ev)) } },
+    el('span', { cls: 'd', text: left }), tx);
+}
+
+// --- main view ---
+
+function render() {
+  renderHeader();
+  renderGrid();
+  renderUpcoming();
+  renderStatus();
+  syncGate();
+  syncWriteButtons();
+}
+
+function renderHeader() {
+  const name = S.months[view.month0];
+  $('month-title').textContent = `${small.matches ? name.slice(0, 3) : name} ${view.year}`;
+  $('add').textContent = small.matches ? '+' : S.addEvent;
+  const cur = monthOf(today());
+  $('today').hidden = cur.year === view.year && cur.month0 === view.month0;
+}
+
+function renderGrid() {
+  const grid = $('grid');
+  const cells = buildMonthGrid(view.year, view.month0, state.events, today(), tz);
+  grid.replaceChildren(...cells.map(cellNode));
+  for (const node of grid.children) fitCell(node);
+}
+
+function cellNode(c) {
+  const node = el('div', { cls: `c${c.inMonth ? '' : ' o'}${c.isToday ? ' t' : ''}${dowOf(c.date) > 4 ? ' we' : ''}`, attrs: { 'data-date': c.date } });
+  node.append(el('span', { cls: 'n', text: String(c.day) }));
+  c.events.forEach((ev, i) => {
+    const label = el('button', {
+      cls: 'e', text: ev.title, attrs: { type: 'button', title: ev.title },
+      on: { click: (e) => { e.stopPropagation(); openView(detailView(ev)); } },
+    });
+    paint(label, ev.color);
+    label.hidden = i >= c.shown.length;
+    node.append(label);
+  });
+  if (c.events.length) {
+    const more = el('button', {
+      cls: 'more', attrs: { type: 'button' },
+      on: { click: (e) => { e.stopPropagation(); openView(dayListView(c.date, c.events)); } },
+    });
+    node.append(more);
+    updateMore(node);
+  }
+  node.addEventListener('click', () => {
+    // The bars of a small window are too thin to click: the day opens its list.
+    if (small.matches && c.events.length) openView(dayListView(c.date, c.events));
+    else if (writable() && !busy) openView(formView({ date: c.date }), true);
+  });
+  return node;
+}
+
+function updateMore(node) {
+  const hiddenCount = node.querySelectorAll('.e[hidden]').length;
+  const more = node.querySelector('.more');
+  if (!more) return;
+  more.textContent = fmt(S.more, { n: hiddenCount });
+  more.hidden = hiddenCount === 0;
+}
+
+/** Hides labels from the bottom until the cell content fits (small windows, 6-week months). */
+function fitCell(node) {
+  const labels = [...node.querySelectorAll('.e:not([hidden])')];
+  while (labels.length && node.scrollHeight > node.clientHeight + 0.5) {
+    labels.pop().hidden = true;
+    updateMore(node);
+  }
+}
+
+function renderUpcoming() {
+  const list = $('upcoming');
+  list.setAttribute('aria-label', S.upcoming);
+  const t = today();
+  const evs = nextEvents(state.events, Date.now(), small.matches ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
+  if (!evs.length) {
+    list.replaceChildren(el('div', { cls: 'empty', text: S.noUpcoming }));
+    return;
+  }
+  list.replaceChildren(...evs.map((ev) => {
+    const first = eventDays(ev, tz)[0];
+    const day = first < t ? t : first;
+    const time = rowTime(ev, day);
+    const left = small.matches && day === t ? S.today : shortDay(day);
+    return eventRow(ev, left, time ? `${time} · ${ev.title}` : ev.title);
+  }));
+  if (!small.matches) return;
+  while (list.children.length > 1 && list.scrollHeight > list.clientHeight + 0.5) list.lastChild.remove();
+}
+
+/** HH:MM, with the day in front when it is not today. */
+function stamp(ms) {
+  const d = localDay(ms, tz);
+  return d === today() ? hhmm(ms) : `${Number(d.slice(8))} ${S.monthsShort[Number(d.slice(5, 7)) - 1]} ${hhmm(ms)}`;
+}
+
+function renderStatus() {
+  const bar = $('status');
+  const { status, lastSync } = state;
+  if (notice) {
+    bar.replaceChildren(el('span', { cls: 'notice', text: notice }));
+    return;
+  }
+  if (status === 'auth') {
+    // Stays clickable while waiting: the browser tab may have been closed.
+    const b = button(reauth.waiting ? S.reopenBrowser : S.signInAgain, 'reauth', doReauth, { id: 'reauth' });
+    const note = reauth.waiting ? el('span', { cls: 'hint', text: S.signingIn })
+      : reauth.error ? el('span', { cls: 'err', text: reauth.error }) : '';
+    bar.replaceChildren(b, note);
+  } else if (status === 'ok') {
+    bar.textContent = lastSync ? fmt(S.updatedAt, { t: stamp(lastSync) }) : '';
+  } else if (status === 'offline') {
+    bar.textContent = lastSync ? fmt(S.staleSince, { t: stamp(lastSync) }) : S.needInternet;
+  } else {
+    bar.textContent = '';
+  }
+}
+
+/**
+ * Starts a sign-in. Clicking again starts a new one (the main process drops the
+ * older, which then answers {ok:false}). Returns null for a superseded attempt.
+ */
+async function startSignIn() {
+  const seq = ++signInSeq;
+  const r = await call(() => api.signIn());
+  return seq === signInSeq ? r : null;
+}
+
+async function doReauth() {
+  reauth = { waiting: true, error: '' };
+  renderStatus();
+  const r = await startSignIn();
+  if (r === null) return;
+  reauth = { waiting: false, error: (r && !r.ok && r.error) || '' };
+  renderStatus();
+}
+
+/** Runs an API call; a rejected promise becomes a generic failure. */
+async function call(fn) {
+  try {
+    return await fn();
+  } catch {
+    return { ok: false, error: S.saveFailed };
+  }
+}
+
+function goToMonth(year, month0) {
+  view = { year, month0 };
+  renderHeader();
+  renderGrid();
+  syncWriteButtons();
+  call(() => api.setMonth(year, month0));
+}
+
+function shiftMonth(delta) {
+  const m = view.year * 12 + view.month0 + delta;
+  goToMonth(Math.floor(m / 12), m % 12);
+}
+
+/** Date offered by "+ Evento": today in the current month, else the 1st of the month shown. */
+function defaultDate() {
+  const t = today();
+  const first = `${view.year}-${String(view.month0 + 1).padStart(2, '0')}-01`;
+  return t.slice(0, 7) === first.slice(0, 7) ? t : first;
+}
+
+// --- overlays ---
+
+/** Shows a view on top of the stack; `replace` starts a new stack. */
+function openView(build, replace = false) {
+  if (busy || gateShown) return;
+  if (replace) stack = [];
+  stack.push(build);
+  renderOverlay();
+}
+
+function back() {
+  if (busy || gateShown) return;
+  stack.pop();
+  renderOverlay();
+}
+
+/** Escape or a click beside the card: a form only closes with "Annulla", so typed text is never lost by accident. */
+function dismiss() {
+  const top = stack[stack.length - 1];
+  if (top && top.isForm) return;
+  back();
+}
+
+function closeAll() {
+  stack = [];
+  renderOverlay();
+}
+
+/** Setup and sign-in cover the calendar until the status moves on. */
+function syncGate() {
+  const gate = GATES.has(state.status) ? state.status : null;
+  $('widget').classList.toggle('gated', !!gate);
+  if (gate === gateShown) return;
+  gateShown = gate;
+  stack = [];
+  renderOverlay();
+}
+
+/** Rebuilds the overlay. Only on navigation, never on a state push: typed values and pending saves stay put. */
+function renderOverlay() {
+  const overlay = $('overlay');
+  const editing = !gateShown && stack.some((v) => v.isForm);
+  if (editing !== editingTold) {
+    editingTold = editing;
+    call(() => api.setEditing(editing)); // an app update waits for the form
+  }
+  if (gateShown) {
+    show(overlay, gateView(gateShown), true);
+  } else if (stack.length) {
+    show(overlay, stack[stack.length - 1](), false);
+  } else {
+    overlay.hidden = true;
+    overlay.replaceChildren();
+  }
+}
+
+function show(overlay, card, isGate) {
+  overlay.classList.toggle('gate-bg', isGate);
+  overlay.replaceChildren(card);
+  overlay.hidden = false;
+  syncWriteButtons();
+  const target = card.querySelector('[data-focus]') || card;
+  target.focus({ preventScroll: true });
+}
+
+function card(cls, ...children) {
+  return el('div', { cls: `pop ${cls}`, attrs: { tabindex: '-1' } }, ...children);
+}
+
+/** Runs a write call with the button showing `label`; returns the result. */
+async function busyCall(btn, label, others, fn) {
+  busy = true;
+  const text = btn.textContent;
+  btn.textContent = label;
+  for (const o of others) o.disabled = true;
+  syncWriteButtons();
+  const r = await call(fn);
+  busy = false;
+  btn.textContent = text;
+  for (const o of others) o.disabled = false;
+  syncWriteButtons();
+  return r;
+}
+
+/** {ok:true} closes everything; an error is shown; {ok:false} without error shows nothing. */
+function settle(r, errNode) {
+  if (r && r.ok) closeAll();
+  else errNode.textContent = (r && r.error) || '';
+}
+
+function field(label, input) {
+  return el('div', {}, el('label', { text: label, attrs: { for: input.id } }), input);
+}
+
+function input(id, type, value) {
+  const node = el('input', { attrs: { id, type } });
+  node.value = value;
+  return node;
+}
+
+function formView({ ev = null, date = null }) {
+  // One id per new-event form: a retry after an uncertain save cannot duplicate it.
+  const eventId = ev ? null : newEventId();
+  const init = ev ? eventToForm(ev, tz) : {
+    title: '', date, endDate: date, allDay: false, startTime: '09:00', endTime: '10:00', note: '',
+  };
+
+  const build = () => {
+    const v = init;
+    const title = input('f-title', 'text', v.title);
+    title.dataset.focus = '1';
+    title.maxLength = 1024;
+    const dateIn = input('f-date', 'date', v.date);
+    const endIn = input('f-end-date', 'date', v.endDate || v.date);
+    endIn.min = v.date;
+    const allDay = el('input', { attrs: { id: 'f-all-day', type: 'checkbox' } });
+    allDay.checked = v.allDay;
+    const start = input('f-start', 'time', v.startTime);
+    const end = input('f-end', 'time', v.endTime);
+    const note = el('textarea', { attrs: { id: 'f-note', rows: '2' } });
+    note.value = v.note;
+    const times = el('div', { cls: 'two' }, field(S.start, start), field(S.end, end));
+    times.hidden = allDay.checked;
+    const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
+    const save = writeAction(el('button', { cls: 'btn ok', text: S.save, attrs: { type: 'submit', id: 'f-save' } }));
+    const cancel = button(S.cancel, 'btn', back, { id: 'f-cancel' });
+
+    const read = () => ({
+      title: title.value, date: dateIn.value, endDate: endIn.value || dateIn.value, allDay: allDay.checked,
+      startTime: start.value, endTime: end.value, note: note.value,
+    });
+
+    let prevDate = dateIn.value;
+    dateIn.addEventListener('change', () => {
+      if (!dateIn.value) return;
+      if (!endIn.value || endIn.value < dateIn.value || endIn.value === prevDate) endIn.value = dateIn.value;
+      endIn.min = dateIn.value;
+      prevDate = dateIn.value;
+    });
+    start.addEventListener('change', () => {
+      // Keep the end after the start on same-day events.
+      if (!start.value || endIn.value !== dateIn.value || (end.value && end.value > start.value)) return;
+      const [h, m] = start.value.split(':').map(Number);
+      const mins = Math.min(h * 60 + m + 60, 23 * 60 + 59);
+      end.value = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+    });
+    allDay.addEventListener('change', () => { times.hidden = allDay.checked; });
+
+    const form = el('form', { cls: 'event-form', attrs: { novalidate: '' } },
+      el('h2', { text: ev ? S.editEvent : S.newEvent }),
+      field(S.title, title),
+      el('div', { cls: 'two' }, field(S.date, dateIn), field(S.endDate, endIn)),
+      el('label', { cls: 'check' }, allDay, document.createTextNode(S.allDay)),
+      times,
+      field(S.note, note),
+      err,
+      el('div', { cls: 'btns' }, cancel, save));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const f = read();
+      const valid = validateForm(f);
+      if (!valid.ok) { err.textContent = valid.error; return; }
+      if (!writable()) return;
+      err.textContent = '';
+      const r = await busyCall(save, S.saving, [cancel], () => (ev ? api.update(ev, f) : api.create(f, eventId)));
+      settle(r, err);
+    });
+    return card('', form);
+  };
+  build.isForm = true;
+  return build;
+}
+
+function detailView(ev) {
+  return () => {
+    const h = el('h2', { text: ev.title });
+    h.style.setProperty('--c', safeColor(ev.color));
+    const edit = writeAction(button(S.edit, 'btn', () => openView(formView({ ev })), { id: 'd-edit' }));
+    const del = writeAction(button(S.delete, 'btn danger', () => openView(confirmView(ev)), { id: 'd-delete' }));
+    edit.hidden = del.hidden = !ev.canEdit;
+    const close = button(S.close, 'btn', back, { id: 'd-close', 'data-focus': '1' });
+    return card('detail',
+      h,
+      el('p', { cls: 'when', text: whenText(ev) }),
+      ev.location ? el('p', { cls: 'where', text: ev.location, attrs: { title: S.location } }) : null,
+      ev.note ? el('p', { cls: 'note', text: ev.note }) : null,
+      el('div', { cls: 'btns' }, del, el('span', { cls: 'grow' }), close, edit));
+  };
+}
+
+function confirmView(ev) {
+  return () => {
+    const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
+    const no = button(S.cancel, 'btn', back, { id: 'c-no', 'data-focus': '1' });
+    const yes = writeAction(button(S.delete, 'btn danger-fill', async () => {
+      if (busy) return;
+      err.textContent = '';
+      settle(await busyCall(yes, S.deleting, [no], () => api.remove(ev)), err);
+    }, { id: 'c-yes' }));
+    return card('confirm',
+      el('h2', { text: ev.title }),
+      el('p', { text: S.confirmDelete }),
+      err,
+      el('div', { cls: 'btns' }, no, yes));
+  };
+}
+
+function dayListView(date, events) {
+  return () => {
+    const items = events.map((ev) => {
+      const row = eventRow(ev, rowTime(ev, date), ev.title);
+      row.classList.add('item');
+      return row;
+    });
+    const add = writeAction(button(S.addEvent, 'btn ok', () => openView(formView({ date })), { id: 'l-add' }));
+    return card('day-list',
+      el('h2', { text: longDay(date) }),
+      el('div', { cls: 'items' }, ...items),
+      el('div', { cls: 'btns' }, button(S.close, 'btn', back, { 'data-focus': '1' }), add));
+  };
+}
+
+/** A button that opens the credentials file dialog; errors go to `err`. */
+function chooseButton(text, cls, attrs, err) {
+  const b = button(text, cls, async () => {
+    if (busy) return;
+    err.textContent = '';
+    busy = true;
+    b.disabled = true;
+    const r = await call(() => api.chooseCredentials());
+    busy = false;
+    b.disabled = false;
+    if (!(r && r.ok)) err.textContent = (r && r.error) || '';
+  }, attrs);
+  return b;
+}
+
+function gateView(gate) {
+  const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
+  if (gate === 'setup') {
+    const choose = chooseButton(S.chooseCredentials, 'btn ok', { id: 'choose', 'data-focus': '1' }, err);
+    return card('gate', el('p', { text: S.welcome }), choose, err);
+  }
+  const hint = el('p', { cls: 'hint', text: S.signingIn });
+  hint.hidden = true;
+  // Stays clickable while waiting: if the browser tab was closed, a second click opens it again.
+  const signin = button(S.signIn, 'btn ok', async () => {
+    err.textContent = '';
+    signin.textContent = S.reopenBrowser;
+    hint.hidden = false;
+    const r = await startSignIn();
+    if (r === null) return; // a newer click took over
+    signin.textContent = S.signIn;
+    hint.hidden = true;
+    if (!(r && r.ok)) err.textContent = (r && r.error) || '';
+  }, { id: 'signin', 'data-focus': '1' });
+  const other = chooseButton(S.otherCredentials, 'btn link', { id: 'other-credentials' }, err);
+  return card('gate', signin, hint, err, other);
+}
+
+// --- start ---
+
+function setState(s) {
+  const next = s && typeof s === 'object' ? s : {};
+  state = {
+    status: typeof next.status === 'string' ? next.status : 'offline',
+    lastSync: typeof next.lastSync === 'number' ? next.lastSync : null,
+    events: Array.isArray(next.events) ? next.events : [],
+  };
+  if (state.status !== 'auth') reauth = { waiting: false, error: '' };
+  render();
+}
+
+function init() {
+  $('dnames').replaceChildren(...S.weekdays.map((d) => el('div', { cls: 'dn', text: d })));
+  const add = writeAction($('add'));
+  add.setAttribute('aria-label', S.newEvent);
+  // Never replaces an open card (a form being filled in, a detail...).
+  add.addEventListener('click', () => { if (!busy && !stack.length) openView(formView({ date: defaultDate() }), true); });
+  $('prev').setAttribute('aria-label', S.prevMonth);
+  $('prev').title = S.prevMonth;
+  $('next').setAttribute('aria-label', S.nextMonth);
+  $('next').title = S.nextMonth;
+  $('prev').addEventListener('click', () => shiftMonth(-1));
+  $('next').addEventListener('click', () => shiftMonth(1));
+  $('today').textContent = S.today;
+  $('today').addEventListener('click', () => { const t = monthOf(today()); goToMonth(t.year, t.month0); });
+  $('overlay').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismiss(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') dismiss(); });
+
+  // Fit the labels again when the window is resized.
+  let pending = false;
+  window.addEventListener('resize', () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; renderHeader(); renderGrid(); renderUpcoming(); syncWriteButtons(); });
+  });
+  // Midnight and the upcoming list move on even when no new state arrives.
+  let current = monthOf(today());
+  setInterval(() => {
+    const now = monthOf(today());
+    if (now.year !== current.year || now.month0 !== current.month0) {
+      // Showing "this month" keeps showing this month; a month the user chose stays.
+      if (view.year === current.year && view.month0 === current.month0) goToMonth(now.year, now.month0);
+      current = now;
+    }
+    renderHeader(); renderGrid(); renderUpcoming(); renderStatus(); syncWriteButtons();
+  }, 60_000);
+}
+
+function showNotice(text) {
+  notice = typeof text === 'string' ? text : '';
+  renderStatus();
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { notice = ''; renderStatus(); }, NOTICE_MS);
+}
+
+async function start() {
+  if (!api) return;
+  init();
+  const setBackground = (b) => { document.documentElement.dataset.bg = toBackground(b); };
+  api.onBackground(setBackground);
+  api.onNotice(showNotice);
+  setBackground(await call(() => api.getBackground()));
+  let pushed = false;
+  api.onState((s) => { pushed = true; setState(s); });
+  const s = await call(() => api.getState());
+  if (!pushed) setState(s);
+  console.log('calendar-ready');
+}
+
+start();

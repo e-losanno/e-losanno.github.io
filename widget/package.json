@@ -1,0 +1,24 @@
+{
+  "name": "widget-calendario",
+  "version": "0.3.0",
+  "description": "Widget calendario per Windows",
+  "author": "e-losanno",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "test": "vitest run",
+    "test:ui": "node test/renderer.spec.js",
+    "start": "electron .",
+    "build:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "playwright": "1.63.0",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12"
+  }
+}
