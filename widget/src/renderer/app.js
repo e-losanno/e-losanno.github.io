@@ -5,6 +5,7 @@ import { buildMonthGrid, nextEvents } from '../shared/month.js';
 import { validateForm, eventToForm } from '../shared/form.js';
 import { toLook } from '../shared/look.js';
 import { COLOR_CHOICES, EVENT_COLORS } from '../shared/colors.js';
+import { REPEATS } from '../shared/recurrence.js';
 import { newEventId, localDay, eventDays } from '../shared/events.js';
 
 const api = window.calendarApi;
@@ -21,7 +22,7 @@ const GATES = new Set(['setup', 'signin']);
 const DEFAULT_COLOR = '#0a5cff';
 
 /** @type {{status: string, lastSync: number|null, events: object[]}} */
-let state = { status: 'ok', lastSync: null, events: [] };
+let state = { status: 'ok', lastSync: null, events: [], calendars: [] };
 let view = monthOf(today());
 /** Overlay views, topmost last. Each is a function that builds its card. */
 let stack = [];
@@ -455,11 +456,40 @@ function colorPicker(initial) {
   };
 }
 
-function formView({ ev = null, date = null }) {
+/** @param {[string, string][]} options value and label */
+function fillSelect(node, options, value) {
+  node.replaceChildren(...options.map(([v, text]) => el('option', { text, attrs: { value: v } })));
+  node.value = options.some(([v]) => v === value) ? value : options[0][0];
+}
+
+function reminderText(minutes, allDay) {
+  return (allDay ? S.reminderAllDay : S.reminderTimed)[minutes] || fmt(S.reminderOther, { n: minutes });
+}
+
+/** The choices for the reminder. `initial` is kept even when it is not one of ours. */
+function reminderOptions(ev, allDay, initial) {
+  const cal = state.calendars.find((c) => (ev ? c.id === ev.calendarId : c.primary));
+  // Google does not tell the default of all-day events.
+  const known = !allDay && Array.isArray(cal?.popups)
+    ? fmt(S.reminderDefaultIs, { t: cal.popups.map((m) => reminderText(m, false)).join(', ') || S.reminderNone })
+    : S.reminderDefault;
+  const minutes = Object.keys(allDay ? S.reminderAllDay : S.reminderTimed);
+  if (/^\d+$/.test(initial) && !minutes.includes(initial)) minutes.push(initial);
+  return [
+    ['default', known],
+    ...(initial === 'keep' ? [['keep', S.reminderKeep]] : []),
+    ['none', S.reminderNone],
+    ...minutes.map((m) => [m, reminderText(m, allDay)]),
+  ];
+}
+
+/** @param {{ev?: object, date?: string, scope?: 'this'|'all'}} what scope is for an event of a series */
+function formView({ ev = null, date = null, scope = 'this' }) {
   // One id per new-event form: a retry after an uncertain save cannot duplicate it.
   const eventId = ev ? null : newEventId();
   const init = ev ? eventToForm(ev, tz) : {
     title: '', date, endDate: date, allDay: false, startTime: '09:00', endTime: '10:00', note: '', colorId: '',
+    reminder: 'default', repeat: '', repeatUntil: '',
   };
 
   const build = () => {
@@ -479,6 +509,20 @@ function formView({ ev = null, date = null }) {
     const color = colorPicker(v.colorId || '');
     const times = el('div', { cls: 'two' }, field(S.start, start), field(S.end, end));
     times.hidden = allDay.checked;
+    const wholeSeries = scope === 'all';
+    const reminder = el('select', { attrs: { id: 'f-reminder' } });
+    // The value read from Google only makes sense for the kind of event it was set on.
+    const fillReminder = (value) => fillSelect(reminder, reminderOptions(ev, allDay.checked, allDay.checked === v.allDay ? v.reminder : ''), value);
+    fillReminder(v.reminder);
+    const repeat = el('select', { attrs: { id: 'f-repeat' } });
+    fillSelect(repeat, REPEATS.map((r) => [r, S.repeats[r]]), '');
+    const until = input('f-until', 'date', '');
+    until.min = v.date;
+    const untilField = field(S.repeatUntil, until);
+    untilField.hidden = true;
+    const repeatRow = el('div', { cls: 'two' }, field(S.repeat, repeat), untilField);
+    repeatRow.hidden = !!ev?.seriesId;
+    repeat.addEventListener('change', () => { untilField.hidden = !repeat.value; });
     const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
     const save = writeAction(el('button', { cls: 'btn ok', text: S.save, attrs: { type: 'submit', id: 'f-save' } }));
     const cancel = button(S.cancel, 'btn', back, { id: 'f-cancel' });
@@ -486,13 +530,14 @@ function formView({ ev = null, date = null }) {
     const read = () => ({
       title: title.value, date: dateIn.value, endDate: endIn.value || dateIn.value, allDay: allDay.checked,
       startTime: start.value, endTime: end.value, note: note.value, colorId: color.value(),
+      reminder: reminder.value, repeat: repeat.value, repeatUntil: repeat.value ? until.value : '',
     });
 
     let prevDate = dateIn.value;
     dateIn.addEventListener('change', () => {
       if (!dateIn.value) return;
       if (!endIn.value || endIn.value < dateIn.value || endIn.value === prevDate) endIn.value = dateIn.value;
-      endIn.min = dateIn.value;
+      endIn.min = until.min = dateIn.value;
       prevDate = dateIn.value;
     });
     start.addEventListener('change', () => {
@@ -502,15 +547,21 @@ function formView({ ev = null, date = null }) {
       const mins = Math.min(h * 60 + m + 60, 23 * 60 + 59);
       end.value = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
     });
-    allDay.addEventListener('change', () => { times.hidden = allDay.checked; });
+    allDay.addEventListener('change', () => { times.hidden = allDay.checked; fillReminder(allDay.checked === v.allDay ? v.reminder : 'default'); });
+    const days = el('div', { cls: 'two' }, field(S.date, dateIn), field(S.endDate, endIn));
+    const allDayField = el('label', { cls: 'check' }, allDay, document.createTextNode(S.allDay));
+    days.hidden = allDayField.hidden = wholeSeries; // the days stay those of the series
 
     const form = el('form', { cls: 'event-form', attrs: { novalidate: '' } },
       el('h2', { text: ev ? S.editEvent : S.newEvent }),
+      wholeSeries ? el('p', { cls: 'hint', text: S.editingAll }) : null,
       field(S.title, title),
       color.node,
-      el('div', { cls: 'two' }, field(S.date, dateIn), field(S.endDate, endIn)),
-      el('label', { cls: 'check' }, allDay, document.createTextNode(S.allDay)),
+      days,
+      allDayField,
       times,
+      field(S.reminder, reminder),
+      repeatRow,
       field(S.note, note),
       err,
       el('div', { cls: 'btns' }, cancel, save));
@@ -522,7 +573,7 @@ function formView({ ev = null, date = null }) {
       if (!valid.ok) { err.textContent = valid.error; return; }
       if (!writable()) return;
       err.textContent = '';
-      const r = await busyCall(save, S.saving, [cancel], () => (ev ? api.update(ev, f) : api.create(f, eventId)));
+      const r = await busyCall(save, S.saving, [cancel], () => (ev ? api.update(ev, f, scope) : api.create(f, eventId)));
       settle(r, err);
     });
     return card('', form);
@@ -535,16 +586,49 @@ function detailView(ev) {
   return () => {
     const h = el('h2', { text: ev.title });
     h.style.setProperty('--c', safeColor(ev.color));
-    const edit = writeAction(button(S.edit, 'btn', () => openView(formView({ ev })), { id: 'd-edit' }));
-    const del = writeAction(button(S.delete, 'btn danger', () => openView(confirmView(ev)), { id: 'd-delete' }));
+    const edit = writeAction(button(S.edit, 'btn', () => openView(ev.seriesId ? editSeriesView(ev) : formView({ ev })), { id: 'd-edit' }));
+    const del = writeAction(button(S.delete, 'btn danger', () => openView(ev.seriesId ? deleteSeriesView(ev) : confirmView(ev)), { id: 'd-delete' }));
     edit.hidden = del.hidden = !ev.canEdit;
     const close = button(S.close, 'btn', back, { id: 'd-close', 'data-focus': '1' });
     return card('detail',
       h,
       el('p', { cls: 'when', text: whenText(ev) }),
+      ev.seriesId ? el('p', { cls: 'series', text: S.repeating }) : null,
       ev.location ? el('p', { cls: 'where', text: ev.location, attrs: { title: S.location } }) : null,
       ev.note ? el('p', { cls: 'note', text: ev.note }) : null,
       el('div', { cls: 'btns' }, del, el('span', { cls: 'grow' }), close, edit));
+  };
+}
+
+function editSeriesView(ev) {
+  const to = (scope) => () => openView(formView({ ev, scope }));
+  return () => card('confirm',
+    el('h2', { text: ev.title }),
+    el('p', { text: S.askEdit }),
+    el('div', { cls: 'choices' },
+      writeAction(button(S.onlyThis, 'btn', to('this'), { id: 's-this', 'data-focus': '1' })),
+      writeAction(button(S.allOfThem, 'btn', to('all'), { id: 's-all' }))),
+    el('div', { cls: 'btns' }, button(S.cancel, 'btn', back, { id: 's-no' })));
+}
+
+function deleteSeriesView(ev) {
+  return () => {
+    const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
+    const no = button(S.cancel, 'btn', back, { id: 's-no', 'data-focus': '1' });
+    const choice = (label, scope) => {
+      const btn = writeAction(button(label, 'btn danger', async () => {
+        if (busy) return;
+        err.textContent = '';
+        settle(await busyCall(btn, S.deleting, [no], () => api.remove(ev, scope)), err);
+      }, { id: `s-${scope}` }));
+      return btn;
+    };
+    return card('confirm',
+      el('h2', { text: ev.title }),
+      el('p', { text: S.askDelete }),
+      el('div', { cls: 'choices' }, choice(S.onlyThis, 'this'), choice(S.thisAndNext, 'following'), choice(S.allOfThem, 'all')),
+      err,
+      el('div', { cls: 'btns' }, no));
   };
 }
 
@@ -626,6 +710,7 @@ function setState(s) {
     status: typeof next.status === 'string' ? next.status : 'offline',
     lastSync: typeof next.lastSync === 'number' ? next.lastSync : null,
     events: Array.isArray(next.events) ? next.events : [],
+    calendars: Array.isArray(next.calendars) ? next.calendars : [],
   };
   if (state.status !== 'auth') reauth = { waiting: false, error: '' };
   render();

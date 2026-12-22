@@ -31,7 +31,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button, input, textarea {
+button, input, textarea, select {
   font: inherit;
   color: inherit;
 }
@@ -371,7 +371,12 @@ button:disabled { cursor: default; opacity: .45; }
   flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
-  margin-top: 6px;
+  /* in sight while the rest of the card scrolls */
+  position: sticky;
+  bottom: -12px;
+  margin-bottom: -12px;
+  padding: 6px 0 12px;
+  background: #fff;
 }
 
 .btn {
@@ -389,6 +394,12 @@ button:disabled { cursor: default; opacity: .45; }
 .btn.ok:not(:disabled):hover, .btn.danger-fill:not(:disabled):hover { filter: brightness(1.1); }
 .btns .grow { margin-right: auto; }
 
+/* only this event, or the whole series */
+.choices { display: grid; gap: 6px; margin: 8px 0; }
+.choices .btn { padding: 8px 11px; }
+.event-form .hint { margin: 0 0 6px; color: var(--mute); }
+.detail .series { color: var(--mute); }
+
 /* form */
 .event-form label,
 .event-form .lbl {
@@ -400,6 +411,7 @@ button:disabled { cursor: default; opacity: .45; }
 }
 
 .event-form input:not([type=checkbox], [type=radio]),
+.event-form select,
 .event-form textarea {
   display: block;
   width: 100%;
@@ -411,7 +423,7 @@ button:disabled { cursor: default; opacity: .45; }
   color: #333;
 }
 
-.event-form input:focus, .event-form textarea:focus {
+.event-form input:focus, .event-form select:focus, .event-form textarea:focus {
   outline: 2px solid var(--blue);
   outline-offset: -1px;
   border-color: transparent;
@@ -535,10 +547,10 @@ button:disabled { cursor: default; opacity: .45; }
   .list .row .tx { padding-left: 6px; }
   .status { flex: none; margin-top: 4px; font-size: 11px; line-height: 14px; min-height: 14px; }
 
-  /* Cards use the whole window; their buttons stay in sight while the rest scrolls. */
+  /* Cards use the whole window. */
   .overlay { position: fixed; inset: 6px; padding: 4px; }
   .pop { padding: 10px; }
-  .pop .btns { position: sticky; bottom: -10px; margin-bottom: -10px; padding: 6px 0 10px; background: #fff; }
+  .pop .btns { bottom: -10px; margin-bottom: -10px; padding-bottom: 10px; }
   .event-form .two { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 

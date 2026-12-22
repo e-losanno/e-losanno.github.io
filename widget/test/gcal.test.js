@@ -25,12 +25,12 @@ describe('listCalendars', () => {
     const { client, calls } = setup(() => json(200, { items: [
       { id: 'x', summary: 'X', backgroundColor: '#f00', selected: true, accessRole: 'reader' },
       { id: 'y', summary: 'Y', backgroundColor: '#0f0', selected: false, accessRole: 'owner' },
-      { id: 'z', summary: 'Z', backgroundColor: '#00f', selected: true, accessRole: 'owner', primary: true },
+      { id: 'z', summary: 'Z', backgroundColor: '#00f', selected: true, accessRole: 'owner', primary: true, defaultReminders: [{ method: 'popup', minutes: 30 }, { method: 'email', minutes: 10 }] },
     ] }));
     const out = await client.listCalendars();
     expect(out).toEqual([
-      { id: 'x', summary: 'X', color: '#f00', accessRole: 'reader', primary: false },
-      { id: 'z', summary: 'Z', color: '#00f', accessRole: 'owner', primary: true },
+      { id: 'x', summary: 'X', color: '#f00', accessRole: 'reader', primary: false, popups: [] },
+      { id: 'z', summary: 'Z', color: '#00f', accessRole: 'owner', primary: true, popups: [30] },
     ]);
     expect(calls[0].url).toBe(`${BASE}/users/me/calendarList?minAccessRole=freeBusyReader`);
   });

@@ -22,8 +22,8 @@ contextBridge.exposeInMainWorld('calendarApi', {
   chooseCredentials: () => ipcRenderer.invoke('chooseCredentials'),
   signIn: () => ipcRenderer.invoke('signIn'),
   create: (form, eventId) => ipcRenderer.invoke('create', form, eventId),
-  update: (ev, form) => ipcRenderer.invoke('update', ev, form),
-  remove: (ev) => ipcRenderer.invoke('remove', ev),
+  update: (ev, form, scope) => ipcRenderer.invoke('update', ev, form, scope),
+  remove: (ev, scope) => ipcRenderer.invoke('remove', ev, scope),
   refresh: () => ipcRenderer.invoke('refresh'),
   timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 });

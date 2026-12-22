@@ -1,7 +1,7 @@
 // Electron entry point: window, tray, IPC and OS hooks. The app logic lives
 // in app-controller.js.
 import {
-  app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, screen, powerMonitor, safeStorage, nativeImage, net,
+  app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, screen, powerMonitor, safeStorage, nativeImage, net, Notification,
 } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { Store } from './store.js';
 import electronUpdater from 'electron-updater';
 import { createController } from './app-controller.js';
 import { createUpdater } from './updater.js';
+import { createReminders, REMINDER_MODES, toReminderMode } from './reminders.js';
 import { SIZES, MIN_SIZE, resizeAnchored } from './placement.js';
 import { BACKGROUNDS, THEMES, toLook } from '../shared/look.js';
 import S, { fmt } from '../shared/strings.js';
@@ -20,6 +21,8 @@ const INDEX = path.join(here, '..', 'renderer', 'index.html');
 const ICON = path.join(here, '..', '..', 'build', 'icon.png');
 
 const SAVE_BOUNDS_DELAY_MS = 500;
+const REMINDERS_EVERY_MS = 20_000;
+const KEPT_NOTIFICATIONS = 20;
 const MAX_CREDENTIALS_BYTES = 64 * 1024;
 const BAD_REQUEST = Object.freeze({ ok: false, error: S.saveFailed });
 
@@ -45,6 +48,8 @@ function run() {
   let look = toLook();
   /** Only in the installed app. */
   let updater = null;
+  /** Kept so that a click still works while they sit in the Windows notification centre. */
+  const notifications = [];
   let editing = false;
   let quitting = false;
 
@@ -177,10 +182,26 @@ function run() {
     handle('chooseCredentials', chooseCredentials);
     handle('signIn', () => controller.signIn());
     handle('create', (form, eventId) => controller.create(form, eventId));
-    handle('update', (ev, form) => controller.update(ev, form));
-    handle('remove', (ev) => controller.remove(ev));
+    handle('update', (ev, form, scope) => controller.update(ev, form, scope));
+    handle('remove', (ev, scope) => controller.remove(ev, scope));
     handle('refresh', () => controller.refresh());
   }
+
+  function tell(text) {
+    if (win && !win.isDestroyed()) win.webContents.send('notice', text);
+  }
+
+  function notify({ title, body }) {
+    if (!Notification.isSupported()) { tell(body); return; }
+    const n = new Notification({ title, body, icon: ICON });
+    n.on('click', showWindow);
+    n.on('failed', () => tell(body)); // Windows refused it: say it in the widget
+    notifications.push(n);
+    if (notifications.length > KEPT_NOTIFICATIONS) notifications.shift();
+    n.show();
+  }
+
+  const testReminder = () => notify({ title: S.reminderTitle, body: S.reminderTest });
 
   function setSize(size) {
     if (!win || win.isDestroyed()) return;
@@ -213,6 +234,19 @@ function run() {
       },
       { label: S.tray.background, submenu: choices('background', BACKGROUNDS, S.tray.backgrounds) },
       { label: S.tray.theme, submenu: choices('theme', THEMES, S.tray.themes) },
+      {
+        label: S.tray.reminders,
+        submenu: [
+          ...REMINDER_MODES.map((v) => ({
+            label: S.tray.reminderModes[v],
+            type: 'radio',
+            checked: v === toReminderMode(store.getSettings().reminders),
+            click: () => { try { store.setSettings({ reminders: v }); } catch { /* disk issue: stays as it was */ } },
+          })),
+          { type: 'separator' },
+          { label: S.tray.testReminder, click: testReminder },
+        ],
+      },
       {
         label: S.tray.autostart,
         type: 'checkbox',
@@ -251,21 +285,27 @@ function run() {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       openExternal: (url) => shell.openExternal(url),
     });
+    const reminders = createReminders({
+      store, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now: Date.now, notify,
+    });
     controller.onState((state) => {
       if (win && !win.isDestroyed()) win.webContents.send('state', state);
+      reminders.check(state);
     });
+    setInterval(() => reminders.check(controller.getState()), REMINDERS_EVERY_MS);
 
     registerIpc();
     controller.start();
     createWindow();
     createTray();
+    if (app.commandLine.hasSwitch('test-reminder')) testReminder(); // used by the Windows check
 
     if (app.isPackaged) {
       updater = createUpdater({
         updater: electronUpdater.autoUpdater,
         store,
         currentVersion: app.getVersion(),
-        notify: (text) => { if (win && !win.isDestroyed()) win.webContents.send('notice', text); },
+        notify: tell,
         canInstall: () => !editing,
       });
       // Once the widget is drawn, so that it can say what is going on.

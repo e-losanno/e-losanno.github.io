@@ -1,11 +1,14 @@
 import S from './strings.js';
 import { addDays, localDay } from './events.js';
+import { toRecurrence } from './recurrence.js';
 
 /**
  * date and endDate are YYYY-MM-DD; endDate is the INCLUSIVE last local day
  * (missing/empty means same as date). Times are HH:MM. colorId is Google's
- * event colour, '' for the calendar's own.
- * @typedef {{ title: string, date: string, endDate: string, allDay: boolean, startTime: string, endTime: string, note: string, colorId?: string }} EventForm
+ * event colour, '' for the calendar's own. reminder is 'default', 'none',
+ * 'keep' (several reminders, set elsewhere) or minutes before the start.
+ * repeat and repeatUntil only turn a single event into a series.
+ * @typedef {{ title: string, date: string, endDate: string, allDay: boolean, startTime: string, endTime: string, note: string, colorId?: string, reminder?: string, repeat?: string, repeatUntil?: string }} EventForm
  */
 
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -20,8 +23,15 @@ export function validateForm(f) {
     if (!TIME_RE.test(f.startTime || '') || !TIME_RE.test(f.endTime || '')) return { ok: false, error: S.errTime };
     if (!(`${end}T${f.endTime}` > `${f.date}T${f.startTime}`)) return { ok: false, error: S.errTime };
   }
+  if (f.repeat && f.repeatUntil && f.repeatUntil < f.date) return { ok: false, error: S.errUntil };
   return { ok: true };
 }
+
+function toReminders(reminder) {
+  if (reminder === 'default') return { useDefault: true };
+  return { useDefault: false, overrides: reminder === 'none' ? [] : [{ method: 'popup', minutes: Number(reminder) }] };
+}
+const setsReminder = (r) => !!r && r !== 'keep';
 
 function startEnd(f, timeZone) {
   const end = lastDay(f);
@@ -40,7 +50,10 @@ function startEnd(f, timeZone) {
  */
 export function formToGoogleEvent(f, timeZone) {
   return {
-    summary: f.title.trim(), description: f.note || '', ...(f.colorId ? { colorId: f.colorId } : {}), ...startEnd(f, timeZone),
+    summary: f.title.trim(), description: f.note || '', ...(f.colorId ? { colorId: f.colorId } : {}),
+    ...(setsReminder(f.reminder) ? { reminders: toReminders(f.reminder) } : {}),
+    ...(f.repeat ? { recurrence: toRecurrence(f.repeat, f.repeatUntil, f.allDay, timeZone) } : {}),
+    ...startEnd(f, timeZone),
   };
 }
 
@@ -57,7 +70,12 @@ export function formToPatch(original, edited, timeZone) {
   if (original.title !== edited.title) patch.summary = edited.title.trim();
   if (original.note !== edited.note) patch.description = edited.note || '';
   if ((original.colorId || '') !== (edited.colorId || '')) patch.colorId = edited.colorId || null;
-  const when = ['date', 'allDay', 'startTime', 'endTime'].some((k) => original[k] !== edited[k])
+  if (setsReminder(edited.reminder) && (original.reminder || 'default') !== edited.reminder) {
+    // PATCH merges: overrides left in place would clash with the default.
+    patch.reminders = edited.reminder === 'default' ? { useDefault: true, overrides: null } : toReminders(edited.reminder);
+  }
+  if (edited.repeat) patch.recurrence = toRecurrence(edited.repeat, edited.repeatUntil, edited.allDay, timeZone);
+  const when = !!edited.repeat /* a series needs its time zone */ || ['date', 'allDay', 'startTime', 'endTime'].some((k) => original[k] !== edited[k])
     || lastDay(original) !== lastDay(edited);
   if (when) {
     // PATCH merges: the field of the other kind must be cleared explicitly,
@@ -68,6 +86,17 @@ export function formToPatch(original, edited, timeZone) {
     patch.end = { ...end, ...clear };
   }
   return patch;
+}
+
+/**
+ * Patch for a whole series from the edit of one of its events: everything but
+ * the day, which stays that of the series.
+ * @param {string} seriesDay first day (YYYY-MM-DD) of the series
+ */
+export function formToSeriesPatch(original, edited, seriesDay, timeZone) {
+  const days = Math.round((Date.parse(lastDay(original)) - Date.parse(original.date)) / 86400000);
+  const onSeries = (f) => ({ ...f, date: seriesDay, endDate: addDays(seriesDay, days), allDay: original.allDay, repeat: '' });
+  return formToPatch(onSeries(original), onSeries(edited), timeZone);
 }
 
 function localTime(iso, timeZone) {
@@ -88,7 +117,7 @@ function localTime(iso, timeZone) {
  * @returns {EventForm}
  */
 export function eventToForm(ev, timeZone) {
-  const base = { title: ev.title, note: ev.note || '', colorId: ev.colorId || '' };
+  const base = { title: ev.title, note: ev.note || '', colorId: ev.colorId || '', reminder: ev.reminder || 'default', repeat: '', repeatUntil: '' };
   if (ev.allDay) {
     const endDate = addDays(ev.end, -1);
     return { ...base, date: ev.start, endDate: endDate < ev.start ? ev.start : endDate, allDay: true, startTime: '09:00', endTime: '10:00' };

@@ -43,7 +43,7 @@ function installFake(strings) {
     ev('e05', 'Cena da Laura', t(9, '20:00'), t(9, '22:00'), GREEN),
     ev('e06', 'Call fornitore', t(11, '15:00'), t(11, '16:00'), RED),
     ev('e07', 'Colazione', t(15, '08:00'), t(15, '09:00'), GREEN),
-    ev('e08', 'Palestra', t(15, '10:00'), t(15, '11:00'), BLUE),
+    ev('e08', 'Palestra', t(15, '10:00'), t(15, '11:00'), BLUE, { seriesId: 'gym', originalStart: t(15, '10:00'), reminder: '10' }),
     ev('e09', 'Pranzo con Anna', t(15, '13:00'), t(15, '14:00'), RED),
     ev('e10', 'Call fornitore bis', t(15, '16:00'), t(15, '17:00'), AMBER),
     ev('e11', 'Cinema', t(15, '21:00'), t(15, '23:00'), GREEN),
@@ -57,7 +57,7 @@ function installFake(strings) {
     status: 'ok',
     lastSync: Date.parse('2026-12-01T09:58:00+01:00'),
     events,
-    calendars: [],
+    calendars: [{ id: 'primary', primary: true, popups: [30] }],
     range: { from: '2026-11-30', to: '2027-01-03' },
   };
   let listener = null;
@@ -96,8 +96,8 @@ function installFake(strings) {
     chooseCredentials: () => call('chooseCredentials', [], { ok: true }),
     signIn: () => call('signIn', [], { ok: true }),
     create: (form, eventId) => call('create', [form, eventId], { ok: true }),
-    update: (e, form) => call('update', [e, form], { ok: true }),
-    remove: (e) => call('remove', [e], { ok: true }),
+    update: (e, form, scope) => call('update', [e, form, scope], { ok: true }),
+    remove: (e, scope) => call('remove', [e, scope], { ok: true }),
     refresh: () => call('refresh', [], undefined),
     timeZone: 'Europe/Rome',
   };
@@ -130,6 +130,7 @@ const context = await browser.newContext({
   viewport: { width: 460, height: 600 }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT',
 });
 const page = await context.newPage();
+page.setDefaultTimeout(3000); // a failure should not take half a minute
 const consoleErrors = [];
 const consoleLogs = [];
 const dialogs = [];
@@ -450,6 +451,73 @@ try {
     eq(dialogs, [], 'no native dialogs');
   });
 
+  await check('reminder and repeat: choices follow "Tutto il giorno", the end shows only when needed', async () => {
+    await page.locator('#add').click();
+    const reminder = page.locator('#f-reminder');
+    eq((await reminder.locator('option').allTextContents())[0], '30 minuti prima (predefinito)', 'default spelled out');
+    await reminder.selectOption('15');
+    await page.locator('#f-all-day').check();
+    eq(await reminder.inputValue(), 'default', 'timed choice dropped');
+    eq((await reminder.locator('option').allTextContents())[0], S.reminderDefault, 'default of all-day events');
+    await reminder.selectOption('360');
+    ok(!(await page.locator('#f-until').isVisible()), 'end hidden');
+    await page.locator('#f-repeat').selectOption('yearly');
+    ok(await page.locator('#f-until').isVisible(), 'end shown');
+    await page.locator('#f-title').fill('Compleanno di Anna');
+    await page.locator('#f-until').fill('2020-01-01');
+    await page.locator('#f-save').click();
+    eq(await page.locator('.pop .err').textContent(), S.errUntil, 'end before the start');
+    await page.locator('#f-until').fill('2030-12-01');
+    const box = await page.locator('.pop').boundingBox();
+    const save = await page.locator('#f-save').boundingBox();
+    ok(box.y >= 0 && save.y + save.height <= 600, `form ${JSON.stringify(box)} save ${JSON.stringify(save)}`);
+    await page.screenshot({ path: path.join(OUT, 'form-ripeti.png') });
+    await page.locator('#f-save').click();
+    await sleep(500);
+    const f = (await callsOf('create')).at(-1).args[0];
+    eq([f.reminder, f.repeat, f.repeatUntil, f.allDay], ['360', 'yearly', '2030-12-01', true], 'form');
+  });
+
+  await check('a series asks: only this one or all; unusual reminder kept', async () => {
+    const open = async () => { await cell('2026-12-15').locator('.e', { hasText: 'Palestra' }).click(); };
+    await open();
+    eq(await page.locator('.detail .series').textContent(), S.repeating, 'told in the detail');
+    await page.locator('#d-edit').click();
+    eq(await page.locator('.confirm p').textContent(), S.askEdit, 'question');
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(OUT, 'serie-modifica.png') });
+    await page.locator('#s-this').click();
+    ok(await page.locator('#f-date').isVisible(), 'the day of one event can change');
+    ok(!(await page.locator('#f-repeat').isVisible()), 'no repeat on one of a series');
+    eq(await page.locator('#f-reminder').inputValue(), '10', 'reminder set elsewhere');
+    eq(await page.locator('#f-reminder option:checked').textContent(), '10 minuti prima', 'its name');
+    await page.locator('#f-cancel').click();
+    await page.locator('#s-all').click();
+    ok(!(await page.locator('#f-date').isVisible()) && !(await page.locator('#f-all-day').isVisible()), 'days hidden for all');
+    eq(await page.locator('.event-form .hint').textContent(), S.editingAll, 'hint');
+    await page.locator('#f-start').fill('09:30');
+    await page.locator('#f-save').click();
+    await sleep(500);
+    const [e, f, scope] = (await callsOf('update')).at(-1).args;
+    eq([e.id, f.startTime, f.repeat, scope], ['e08', '09:30', '', 'all'], 'update');
+    ok(!(await overlayOpen()), 'overlay closed');
+
+    await open();
+    await page.locator('#d-delete').click();
+    eq(await page.locator('.choices button').allTextContents(), [S.onlyThis, S.thisAndNext, S.allOfThem], 'choices');
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(OUT, 'serie-elimina.png') });
+    const before = (await callsOf('remove')).length;
+    await page.locator('#s-no').click();
+    eq((await callsOf('remove')).length, before, 'cancel removes nothing');
+    await page.locator('#d-delete').click();
+    await page.locator('#s-following').dblclick();
+    await sleep(500);
+    const removed = (await callsOf('remove')).slice(before);
+    eq(removed.map((c) => [c.args[0].id, c.args[1]]), [['e08', 'following']], 'remove');
+    ok(!(await overlayOpen()), 'overlay closed after delete');
+  });
+
   await check('arrows call setMonth and re-render; "Oggi" jumps back', async () => {
     ok(!(await page.locator('#today').isVisible()), 'Oggi hidden on current month');
     await page.locator('#next').click();
@@ -587,6 +655,20 @@ try {
   });
 
   await check('small window: short title, event bars, day list on click, reachable buttons', async () => {
+    for (const [width, height] of [[380, 480]]) {
+      const ctx3 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+      const p3 = await ctx3.newPage();
+      await p3.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+      await p3.addInitScript(installFake, S);
+      await p3.goto(`${base}/src/renderer/index.html`);
+      await p3.locator('#add').click();
+      await p3.locator('.pop').evaluate((n) => Promise.all(n.getAnimations().map((x) => x.finished)));
+      const b = await p3.locator('#f-save').boundingBox();
+      const scrolled = await p3.evaluate(() => [...document.querySelectorAll('*')].map((n) => n.scrollTop).reduce((x, y) => x + y, 0));
+      await p3.screenshot({ path: path.join(OUT, 'form-380x480.png') });
+      ok(scrolled === 0 && b.y >= 0 && b.y + b.height <= height, `save button out of sight in the medium window: ${JSON.stringify(b)}`);
+      await ctx3.close();
+    }
     for (const [width, height] of [[260, 380], [240, 260]]) {
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
       const p2 = await ctx2.newPage();

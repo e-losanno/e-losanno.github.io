@@ -1,7 +1,8 @@
 import { OfflineError, ForbiddenError, NotFoundError } from './gcal.js';
 import { AuthError } from './oauth.js';
 import { addDays, localDay, newEventId } from '../shared/events.js';
-import { formToGoogleEvent, eventToForm, formToPatch, validateForm } from '../shared/form.js';
+import { formToGoogleEvent, eventToForm, formToPatch, formToSeriesPatch, validateForm } from '../shared/form.js';
+import { endBefore } from '../shared/recurrence.js';
 import S from '../shared/strings.js';
 
 /** @typedef {import('../shared/events.js').SyncState} SyncState */
@@ -104,9 +105,11 @@ export class SyncEngine {
     return this.#write(null, () => this.client.insertEvent({ ...formToGoogleEvent(form, this.timeZone), id: eventId }));
   }
 
-  update(ev, form) {
+  /** @param {'this'|'all'} [scope] for an event of a series: only it, or the whole series */
+  update(ev, form, scope = 'this') {
     const v = validateForm(form);
     if (!v.ok) return Promise.resolve(v);
+    if (scope === 'all' && ev.seriesId) return this.#write(ev, () => this.#updateSeries(ev, form));
     return this.#write(ev, () => {
       const patch = formToPatch(eventToForm(ev, this.timeZone), form, this.timeZone);
       if (Object.keys(patch).length === 0) return null; // nothing changed: no API call, no refresh
@@ -114,11 +117,30 @@ export class SyncEngine {
     });
   }
 
-  remove(ev) {
+  /** @param {'this'|'following'|'all'} [scope] */
+  remove(ev, scope = 'this') {
+    if (scope === 'all' && ev.seriesId) return this.#write(ev, () => this.client.deleteEvent(ev.calendarId, ev.seriesId));
+    if (scope === 'following' && ev.seriesId) return this.#write(ev, () => this.#endSeries(ev));
     return this.#write(ev, () => this.client.deleteEvent(ev.calendarId, ev.id, { fromGmail: ev.fromGmail }));
   }
 
   // --- internals ---
+
+  async #updateSeries(ev, form) {
+    const series = await this.client.getEvent(ev.calendarId, ev.seriesId);
+    const day = series.start.date || localDay(Date.parse(series.start.dateTime), this.timeZone);
+    const patch = formToSeriesPatch(eventToForm(ev, this.timeZone), form, day, this.timeZone);
+    if (Object.keys(patch).length) await this.client.patchEvent(ev.calendarId, ev.seriesId, patch);
+  }
+
+  /** Deletes an event of a series and all the later ones. */
+  async #endSeries(ev) {
+    const series = await this.client.getEvent(ev.calendarId, ev.seriesId);
+    const at = ev.originalStart || ev.start;
+    const first = series.start.date || series.start.dateTime;
+    if (Date.parse(at) <= Date.parse(first)) await this.client.deleteEvent(ev.calendarId, ev.seriesId);
+    else await this.client.patchEvent(ev.calendarId, ev.seriesId, { recurrence: endBefore(series.recurrence || [], at) });
+  }
 
   #today() {
     return localDay(this.now(), this.timeZone);

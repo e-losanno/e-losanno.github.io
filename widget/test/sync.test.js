@@ -499,6 +499,48 @@ describe('SyncEngine writes', () => {
     expect(await engine.update(mkEv('x'), { ...form, title: 'Nuovo' })).toEqual({ ok: false, error: S.gone });
   });
 
+  describe('an event of a series', () => {
+    const third = mkEv('gym_3', { seriesId: 'gym', originalStart: '2026-12-15T18:00:00+01:00', start: '2026-12-15T18:00:00+01:00', end: '2026-12-15T19:00:00+01:00' });
+    const series = { id: 'gym', recurrence: ['RRULE:FREQ=WEEKLY'], start: { dateTime: '2026-12-01T18:00:00+01:00' }, end: { dateTime: '2026-12-01T19:00:00+01:00' } };
+    const gymForm = { ...form, title: 'Ev gym_3', date: '2026-12-15', endDate: '2026-12-15', startTime: '18:00', endTime: '19:00' };
+    const go = async () => { const x = setup({ client: { getEvent: vi.fn(async () => series) } }); await x.engine.start(); return x; };
+
+    it('only this one', async () => {
+      const { engine, client } = await go();
+      expect(await engine.update(third, { ...gymForm, title: 'X' })).toEqual({ ok: true });
+      expect(client.patchEvent.mock.calls[0].slice(0, 3)).toEqual(['primary', 'gym_3', { summary: 'X' }]);
+      await engine.remove(third);
+      expect(client.deleteEvent.mock.calls[0].slice(0, 2)).toEqual(['primary', 'gym_3']);
+      expect(client.getEvent).not.toHaveBeenCalled();
+    });
+
+    it('all of them: the hour moves, the first day stays', async () => {
+      const { engine, client } = await go();
+      expect(await engine.update(third, { ...gymForm, startTime: '17:00' }, 'all')).toEqual({ ok: true });
+      const [cal, id, patch] = client.patchEvent.mock.calls[0];
+      expect([cal, id, patch.start.dateTime, patch.end.dateTime]).toEqual(['primary', 'gym', '2026-12-01T17:00:00', '2026-12-01T19:00:00']);
+      expect(await engine.update(third, gymForm, 'all')).toEqual({ ok: true });
+      expect(client.patchEvent).toHaveBeenCalledTimes(1); // nothing changed
+      await engine.remove(third, 'all');
+      expect(client.deleteEvent.mock.calls[0].slice(0, 2)).toEqual(['primary', 'gym']);
+    });
+
+    it('this one and the next: the series ends before it; from the first, it goes', async () => {
+      const { engine, client } = await go();
+      expect(await engine.remove(third, 'following')).toEqual({ ok: true });
+      expect(client.patchEvent).toHaveBeenCalledExactlyOnceWith('primary', 'gym', { recurrence: ['RRULE:FREQ=WEEKLY;UNTIL=20261215T165959Z'] });
+      expect(client.deleteEvent).not.toHaveBeenCalled();
+      await engine.remove({ ...third, originalStart: '2026-12-01T18:00:00+01:00' }, 'following');
+      expect(client.deleteEvent.mock.calls[0].slice(0, 2)).toEqual(['primary', 'gym']);
+    });
+
+    it('a series that is gone says so', async () => {
+      const { engine } = setup({ client: { getEvent: vi.fn(async () => { throw new NotFoundError(); }) } });
+      await engine.start();
+      expect(await engine.update(third, gymForm, 'all')).toEqual({ ok: false, error: S.gone });
+    });
+  });
+
   it('remove calls deleteEvent with fromGmail and refreshes', async () => {
     const { engine, client } = setup();
     await engine.start();

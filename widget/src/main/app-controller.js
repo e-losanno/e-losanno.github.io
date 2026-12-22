@@ -10,6 +10,7 @@ import { SyncEngine } from './sync.js';
 import { gridRange } from '../shared/month.js';
 import { localDay } from '../shared/events.js';
 import { isColorId } from '../shared/colors.js';
+import { REPEATS } from '../shared/recurrence.js';
 import S from '../shared/strings.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -23,11 +24,17 @@ export function withTimeout(fetch, ms = FETCH_TIMEOUT_MS) {
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const optional = (v, type) => v === undefined || v === null || typeof v === type;
+const MAX_REMINDER_MIN = 40320; // Google's limit: four weeks
+const isReminder = (r) => ['default', 'none', 'keep'].includes(r) ||
+  (typeof r === 'string' && /^\d{1,5}$/.test(r) && Number(r) <= MAX_REMINDER_MIN);
 const isForm = (f) => isObject(f) && typeof f.title === 'string' && typeof f.date === 'string' &&
   optional(f.endDate, 'string') && optional(f.allDay, 'boolean') && optional(f.startTime, 'string') &&
-  optional(f.endTime, 'string') && optional(f.note, 'string') && (f.colorId === undefined || isColorId(f.colorId));
+  optional(f.endTime, 'string') && optional(f.note, 'string') && (f.colorId === undefined || isColorId(f.colorId)) &&
+  (f.reminder === undefined || isReminder(f.reminder)) && (f.repeat === undefined || REPEATS.includes(f.repeat)) &&
+  (!f.repeatUntil || (typeof f.repeatUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.repeatUntil)));
 const isEvent = (ev) => isObject(ev) && typeof ev.id === 'string' && ev.id !== '' &&
-  typeof ev.calendarId === 'string' && ev.calendarId !== '';
+  typeof ev.calendarId === 'string' && ev.calendarId !== '' &&
+  optional(ev.seriesId, 'string') && optional(ev.originalStart, 'string');
 // Google event ids: base32hex characters, 5 to 1024 long.
 const isEventId = (id) => typeof id === 'string' && /^[0-9a-v]{5,1024}$/.test(id);
 const isMonth = (year, month0) => Number.isInteger(year) && year >= 1970 && year <= 9999 &&
@@ -193,14 +200,14 @@ export function createController({
       return guarded(() => engine.create(form, eventId));
     },
 
-    async update(ev, form) {
-      if (!isEvent(ev) || !isForm(form)) return BAD_INPUT;
-      return guarded(() => engine.update(ev, form));
+    async update(ev, form, scope = 'this') {
+      if (!isEvent(ev) || !isForm(form) || !['this', 'all'].includes(scope)) return BAD_INPUT;
+      return guarded(() => engine.update(ev, form, scope));
     },
 
-    async remove(ev) {
-      if (!isEvent(ev)) return BAD_INPUT;
-      return guarded(() => engine.remove(ev));
+    async remove(ev, scope = 'this') {
+      if (!isEvent(ev) || !['this', 'following', 'all'].includes(scope)) return BAD_INPUT;
+      return guarded(() => engine.remove(ev, scope));
     },
 
     async refresh() {

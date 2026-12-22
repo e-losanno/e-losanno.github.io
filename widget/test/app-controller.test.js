@@ -422,6 +422,12 @@ describe('writes', () => {
     expect(await c.create(form, 'NOT-VALID!')).toEqual(bad);
     expect(await c.create([], 'abcdefghij')).toEqual(bad);
     expect(await c.create({ ...form, colorId: '99' }, 'abcdefghij')).toEqual(bad);
+    for (const wrong of [{ reminder: '-1' }, { reminder: '99999' }, { reminder: 5 }, { repeat: 'hourly' }, { repeat: 'weekly', repeatUntil: 'x;COUNT=1' }]) {
+      expect(await c.create({ ...form, ...wrong }, 'abcdefghij')).toEqual(bad);
+    }
+    expect(await c.update(ev, form, 'following')).toEqual(bad);
+    expect(await c.remove(ev, 'everything')).toEqual(bad);
+    expect(await c.remove({ ...ev, seriesId: 5 }, 'all')).toEqual(bad);
     expect(await c.update(null, form)).toEqual(bad);
     expect(await c.update(ev, 'x')).toEqual(bad);
     expect(await c.update(ev, { ...form, title: 5 })).toEqual(bad);

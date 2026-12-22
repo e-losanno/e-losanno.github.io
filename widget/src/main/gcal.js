@@ -1,5 +1,5 @@
 import { AuthError } from './oauth.js';
-import { toWidgetEvent, addDays, localMidnightMs } from '../shared/events.js';
+import { toWidgetEvent, addDays, localMidnightMs, popupMinutes } from '../shared/events.js';
 
 const BASE = 'https://www.googleapis.com/calendar/v3';
 
@@ -102,6 +102,7 @@ export class CalendarClient {
         color: i.backgroundColor,
         accessRole: i.accessRole,
         primary: !!i.primary,
+        popups: popupMinutes(i.defaultReminders),
       }));
   }
 
@@ -136,6 +137,10 @@ export class CalendarClient {
       pageToken = data?.nextPageToken;
     } while (pageToken);
     return out;
+  }
+
+  getEvent(calendarId, eventId) {
+    return this.#request('GET', `/calendars/${enc(calendarId)}/events/${enc(eventId)}`);
   }
 
   async insertEvent(gEvent) {

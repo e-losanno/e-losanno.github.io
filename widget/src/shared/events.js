@@ -1,5 +1,5 @@
-/** @typedef {{ id: string, calendarId: string, title: string, start: string, end: string, allDay: boolean, color: string, colorId: string, note: string, location: string, canEdit: boolean, fromGmail: boolean }} WidgetEvent */
-/** @typedef {{ id: string, summary: string, color: string, accessRole: string, primary: boolean }} WidgetCalendar */
+/** @typedef {{ id: string, calendarId: string, title: string, start: string, end: string, allDay: boolean, color: string, colorId: string, note: string, location: string, canEdit: boolean, fromGmail: boolean, popups: number[], reminder: string, seriesId: string, originalStart: string }} WidgetEvent */
+/** @typedef {{ id: string, summary: string, color: string, accessRole: string, primary: boolean, popups: number[] }} WidgetCalendar */
 /** @typedef {{ status: 'setup'|'signin'|'ok'|'offline'|'auth', lastSync: number|null, events: WidgetEvent[], calendars: WidgetCalendar[], range: {from: string, to: string} }} SyncState */
 
 import S from './strings.js';
@@ -35,6 +35,22 @@ function stripHtml(s) {
     .trim();
 }
 
+/** Minutes before the start of the reminders shown on screen (not the emails). */
+export function popupMinutes(list) {
+  return (Array.isArray(list) ? list : []).filter((r) => r?.method === 'popup' && Number.isInteger(r.minutes) && r.minutes >= 0).map((r) => r.minutes);
+}
+
+/** @returns {{popups: number[], reminder: string}} when to remind, and the value for the form */
+function remindersOf(g, cal, allDay) {
+  const r = g.reminders;
+  // Google does not tell the default of all-day events.
+  if (!r || r.useDefault) return { popups: r && !allDay ? cal.popups || [] : [], reminder: 'default' };
+  const overrides = r.overrides || [];
+  const popups = popupMinutes(overrides);
+  if (!overrides.length) return { popups, reminder: 'none' };
+  return { popups, reminder: overrides.length === 1 && popups.length === 1 ? String(popups[0]) : 'keep' };
+}
+
 /**
  * @param {object} g Google Calendar API event resource
  * @param {WidgetCalendar} cal
@@ -64,6 +80,9 @@ export function toWidgetEvent(g, cal, colors) {
     location: g.location || '',
     canEdit: cal.accessRole === 'owner' || cal.accessRole === 'writer',
     fromGmail: g.eventType === 'fromGmail',
+    ...remindersOf(g, cal, allDay),
+    seriesId: g.recurringEventId || '',
+    originalStart: g.originalStartTime?.dateTime || g.originalStartTime?.date || '',
   };
 }
 

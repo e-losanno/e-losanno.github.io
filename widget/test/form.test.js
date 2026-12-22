@@ -5,8 +5,8 @@ import { toWidgetEvent } from '../src/shared/events.js';
 
 const TZ = 'Europe/Rome';
 const cal = { id: 'primary', color: '#123456', accessRole: 'owner', summary: 'x', primary: true };
-const timed = { title: 'Dentista', date: '2026-12-10', endDate: '2026-12-10', allDay: false, startTime: '16:00', endTime: '17:00', note: 'porta tessera', colorId: '11' };
-const allDay = { title: 'Ferie', date: '2026-12-10', endDate: '2026-12-10', allDay: true, startTime: '09:00', endTime: '10:00', note: '', colorId: '' };
+const timed = { title: 'Dentista', date: '2026-12-10', endDate: '2026-12-10', allDay: false, startTime: '16:00', endTime: '17:00', note: 'porta tessera', colorId: '11', reminder: '15', repeat: '', repeatUntil: '' };
+const allDay = { title: 'Ferie', date: '2026-12-10', endDate: '2026-12-10', allDay: true, startTime: '09:00', endTime: '10:00', note: '', colorId: '', reminder: 'default', repeat: '', repeatUntil: '' };
 
 describe('validateForm', () => {
   it('rejects empty or whitespace title', () => {
@@ -26,7 +26,7 @@ describe('validateForm', () => {
 describe('formToGoogleEvent', () => {
   it('all-day', () => {
     expect(formToGoogleEvent(allDay, TZ)).toEqual({
-      summary: 'Ferie', description: '', start: { date: '2026-12-10' }, end: { date: '2026-12-11' },
+      summary: 'Ferie', description: '', reminders: { useDefault: true }, start: { date: '2026-12-10' }, end: { date: '2026-12-11' },
     });
   });
   it('all-day across month end', () => {
@@ -34,7 +34,7 @@ describe('formToGoogleEvent', () => {
   });
   it('timed', () => {
     expect(formToGoogleEvent(timed, TZ)).toEqual({
-      summary: 'Dentista', description: 'porta tessera', colorId: '11',
+      summary: 'Dentista', description: 'porta tessera', colorId: '11', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 15 }] },
       start: { dateTime: '2026-12-10T16:00:00', timeZone: TZ },
       end: { dateTime: '2026-12-10T17:00:00', timeZone: TZ },
     });
