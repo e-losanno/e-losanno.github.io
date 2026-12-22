@@ -1,5 +1,6 @@
 import { AuthError } from './oauth.js';
 import { GoogleApi, OfflineError, ForbiddenError, NotFoundError } from './google.js';
+import { POSTIT_MARK } from '../shared/people.js';
 import { toWidgetEvent, addDays, localMidnightMs, popupMinutes } from '../shared/events.js';
 
 const BASE = 'https://www.googleapis.com/calendar/v3';
@@ -7,6 +8,8 @@ const BASE = 'https://www.googleapis.com/calendar/v3';
 export { OfflineError, ForbiddenError, NotFoundError };
 
 const enc = encodeURIComponent;
+const told = (notify) => (notify ? { query: { sendUpdates: notify } } : {});
+
 export class CalendarClient extends GoogleApi {
   constructor({ fetch, tokens }) {
     super({ fetch, tokens, base: BASE });
@@ -51,6 +54,7 @@ export class CalendarClient extends GoogleApi {
       if (pageToken) query.pageToken = pageToken;
       const data = await this.request('GET', `/calendars/${enc(cal.id)}/events`, { query });
       for (const g of data?.items || []) {
+        if (g?.extendedProperties?.shared?.[POSTIT_MARK]) continue; // a sticky note on its way: see post.js
         try {
           out.push(toWidgetEvent(g, cal, colors));
         } catch { /* malformed item (e.g. no end): skip it, keep the rest */ }
@@ -64,16 +68,26 @@ export class CalendarClient extends GoogleApi {
     return this.request('GET', `/calendars/${enc(calendarId)}/events/${enc(eventId)}`);
   }
 
-  async insertEvent(gEvent) {
+  /** Events that carry a sticky note, also those Google keeps aside because it does not know the sender. */
+  async listLetters(timeMin) {
+    const query = { sharedExtendedProperty: `${POSTIT_MARK}=1`, showHiddenInvitations: 'true', maxResults: '250', timeMin };
+    const data = await this.request('GET', '/calendars/primary/events', { query });
+    return (data?.items || []).filter((g) => typeof g?.id === 'string' && g.status !== 'cancelled');
+  }
+
+  // notify is for the other people of the event: 'all' tells them by email too.
+
+  async insertEvent(gEvent, { notify } = {}) {
     // 409: an event with this id already exists, i.e. a retry of an insert that went through.
-    await this.request('POST', '/calendars/primary/events', { body: gEvent, okStatuses: [409] });
+    await this.request('POST', '/calendars/primary/events', { body: gEvent, okStatuses: [409], ...told(notify) });
   }
 
-  async patchEvent(calendarId, eventId, gEvent, { fromGmail = false } = {}) {
-    await this.request('PATCH', `/calendars/${enc(calendarId)}/events/${enc(eventId)}`, { body: gEvent, fromGmail });
+  /** @returns {Promise<object|null>} null: it is no longer the one with that etag */
+  patchEvent(calendarId, eventId, gEvent, { fromGmail = false, notify, etag } = {}) {
+    return this.request('PATCH', `/calendars/${enc(calendarId)}/events/${enc(eventId)}`, { body: gEvent, fromGmail, ...told(notify), ...(etag ? { etag, okStatuses: [412] } : {}) });
   }
 
-  async deleteEvent(calendarId, eventId, { fromGmail = false } = {}) {
-    await this.request('DELETE', `/calendars/${enc(calendarId)}/events/${enc(eventId)}`, { fromGmail, okStatuses: [404, 410] });
+  async deleteEvent(calendarId, eventId, { fromGmail = false, notify } = {}) {
+    await this.request('DELETE', `/calendars/${enc(calendarId)}/events/${enc(eventId)}`, { fromGmail, okStatuses: [404, 410], ...told(notify) });
   }
 }

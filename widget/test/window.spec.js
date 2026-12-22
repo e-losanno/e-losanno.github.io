@@ -222,7 +222,7 @@ try {
     await settle();
     return p;
   };
-  const note = await newNote(() => app.evaluate((_e, m) => { globalThis.widgetMenu.items.find((x) => x.label === m).click(); }, S.tray.newNote));
+  const note = await newNote(() => pick(S.tray.postits, S.tray.newNote));
   await note.locator('#text').fill('Codice cancello\n4471');
   const noteWindow = await windowOf(note);
   const noteAt = { ...(await noteWindow.get()), x: area.x + 300, y: area.y + 40 };
@@ -293,6 +293,22 @@ try {
   else {
     const back = await (await windowOf(again)).get();
     if (!sameBounds(back, noteAt)) problem(`the note came back at ${JSON.stringify(back)}`);
+    // Many notes: all closed, all open, in order.
+    await app.evaluate(({ BrowserWindow, Menu }) => {
+      Menu.prototype.popup = function popup() { globalThis.widgetMenu = this; };
+      BrowserWindow.getAllWindows()[0].webContents.emit('context-menu', {}, { isEditable: false });
+    });
+    const all = async () => Promise.all(app.windows().filter((p) => p.url().includes('note.html')).map(async (p) => (await windowOf(p)).get()));
+    await pick(S.tray.postits, S.tray.closeAll);
+    await again.waitForTimeout(500);
+    if (!(await all()).every((b) => b.height < 75)) problem(`close all: ${JSON.stringify(await all())}`);
+    await pick(S.tray.postits, S.tray.openAll);
+    await again.waitForTimeout(500);
+    if (!(await all()).every((b) => b.height >= 130)) problem(`open all: ${JSON.stringify(await all())}`);
+    await pick(S.tray.postits, S.tray.lineUp);
+    await again.waitForTimeout(500);
+    const [a, b] = await all();
+    if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) problem(`in order: ${JSON.stringify([a, b])}`);
     console.log(`  note after a restart: ${JSON.stringify(back)}`);
   }
 } catch (e) {

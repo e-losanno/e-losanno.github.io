@@ -10,19 +10,36 @@
   <script type="module" src="note.js"></script>
 </head>
 <body>
+  <div class="letter" id="letter" hidden>
+    <button type="button" class="envelope" id="open-letter"><span class="sheet"></span><span class="back"></span><span class="flap"></span><span class="seal"></span></button>
+    <span class="sender" id="sender"></span>
+  </div>
   <section class="out" id="todo" data-at="free">
     <div class="paper">
       <header class="tasks-head">
         <button type="button" class="toggle fold" id="fold" data-side="bottom" aria-expanded="true"></button>
         <span class="tasks-title" id="title"></span>
         <button type="button" class="tool dot" id="color" aria-expanded="false"></button>
+        <button type="button" class="tool icon send" id="send" aria-expanded="false"></button>
         <button type="button" class="tool icon trash" id="remove"></button>
         <button type="button" class="tool" id="add">+</button>
       </header>
       <div class="palette" id="palette" role="radiogroup" hidden></div>
       <div class="ask" id="ask" role="alert" hidden><span id="question"></span><button type="button" class="btn" id="no"></button><button type="button" class="btn danger-fill" id="yes"></button></div>
+      <form class="post" id="post" novalidate hidden>
+        <strong id="post-to"></strong>
+        <div class="people" id="people" role="radiogroup"></div>
+        <div class="other" id="other">
+          <label id="l-email"><input id="email" type="email" maxlength="254" autocomplete="off"></label>
+          <label id="l-name"><input id="name" type="text" maxlength="60" autocomplete="off"></label>
+        </div>
+        <label id="l-me"><input id="me" type="text" maxlength="60" autocomplete="off"></label>
+        <div class="err" id="post-err" role="alert"></div>
+        <div class="post-btns"><button type="button" class="btn" id="post-no"></button><button type="submit" class="btn ok" id="go"></button></div>
+      </form>
       <textarea id="text" spellcheck="true"></textarea>
-      <div class="saved" id="saved" aria-live="polite"></div>
+      <div class="saved" aria-live="polite"><div id="sent"></div><div id="saved"></div></div>
+      <span class="plane" id="plane" hidden></span>
     </div>
   </section>
 </body>

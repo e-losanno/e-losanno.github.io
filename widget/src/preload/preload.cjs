@@ -61,6 +61,16 @@ contextBridge.exposeInMainWorld('calendarApi', {
   colorNote: (color) => ipcRenderer.invoke('colorNote', color),
   removeNote: () => ipcRenderer.invoke('removeNote'),
   newNote: () => ipcRenderer.invoke('newNote'),
+  openNote: () => ipcRenderer.invoke('openNote'),
+  sendNote: (to) => ipcRenderer.invoke('sendNote', to),
+  onFold: (cb) => {
+    if (typeof cb !== 'function') return;
+    ipcRenderer.on('fold', (_event, folded) => cb(folded === true));
+  },
+  // The people to invite and to write to:
+  getPeople: () => ipcRenderer.invoke('getPeople'),
+  forgetPerson: (email) => ipcRenderer.invoke('forgetPerson', email),
+  respond: (ev, answer) => ipcRenderer.invoke('respond', ev, answer),
   refresh: () => ipcRenderer.invoke('refresh'),
   timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 });

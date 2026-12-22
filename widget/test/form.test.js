@@ -53,7 +53,7 @@ describe('round trip', () => {
         g.start = { dateTime: '2026-12-10T16:00:00+01:00' };
         g.end = { dateTime: '2026-12-10T17:00:00+01:00' };
       }
-      expect(eventToForm(toWidgetEvent(g, cal, { event: {} }), TZ)).toEqual(form);
+      expect(eventToForm(toWidgetEvent(g, cal, { event: {} }), TZ)).toEqual({ ...form, guests: [] });
     });
   }
   it('converts UTC instants to local time', () => {

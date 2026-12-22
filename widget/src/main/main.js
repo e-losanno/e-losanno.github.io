@@ -11,7 +11,8 @@ import electronUpdater from 'electron-updater';
 import { createController } from './app-controller.js';
 import { createUpdater } from './updater.js';
 import { createReminders, REMINDER_MODES, toReminderMode } from './reminders.js';
-import { SIZES, MIN_SIZE, resizeAnchored, planRooms, withRoom, placeBeside } from './placement.js';
+import { createInvites } from './invites.js';
+import { SIZES, MIN_SIZE, resizeAnchored, planRooms, withRoom, placeBeside, lineUp } from './placement.js';
 import { PostitWindows } from './postits.js';
 import { Placed } from './placed.js';
 import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook } from '../shared/look.js';
@@ -31,7 +32,7 @@ const MAX_CREDENTIALS_BYTES = 64 * 1024;
 /** The to-do list, among the keys of the sticky notes. */
 const TODO = 'todo';
 const TODO_MIN = Object.freeze({ width: 220, height: 220 });
-const NOTE_MIN = Object.freeze({ width: 170, height: 130 });
+const NOTE_MIN = Object.freeze({ width: 190, height: 130 });
 const NOTE_SIZE = Object.freeze({ width: 230, height: 230 });
 const BAD_REQUEST = Object.freeze({ ok: false, error: S.saveFailed });
 
@@ -195,7 +196,9 @@ function run() {
     }
     for (const [key, note] of notes) {
       // Written on another PC or on the phone: here it starts closed, whoever is looking.
-      if (!postits.known(key)) postits.save(key, { folded: note.synced, ...(look.note === 'none' ? {} : { color: look.note }) });
+      // One that someone sent is a closed letter: see note.js.
+      const color = note.color || (look.note === 'none' ? '' : look.note);
+      if (!postits.known(key)) postits.save(key, { folded: note.synced && !note.fresh, ...(color ? { color } : {}) });
       postits.open(key, { file: NOTE, min: NOTE_MIN, place: () => besideCalendar(NOTE_SIZE) });
       postits.send(key, 'note', { ...note, ...postits.view(key) });
     }
@@ -215,6 +218,18 @@ function run() {
   function newNote() {
     const key = controller.newNote(); // its window opens at once: see onNotes
     postits.window(key)?.once('ready-to-show', () => postits.window(key)?.focus());
+  }
+
+  /** @param {boolean} folded all closed, or all open and in sight */
+  function foldAll(folded) {
+    if (!folded) postits.showAll();
+    postits.sendAll('fold', folded);
+  }
+
+  function lineUpPostits() {
+    const b = calendarBounds();
+    postits.move(lineUp(b, postits.bounds(), screen.getDisplayMatching(b).workArea));
+    postits.showAll();
   }
 
   /** From its place beside the calendar to a window of its own, on the same spot. */
@@ -342,6 +357,11 @@ function run() {
     handleNote('colorNote', (key, color) => { if (NOTES.includes(color) && color !== 'none') postits.save(key, { color }); });
     handleNote('removeNote', (key) => controller.removeNote(key));
     handleNote('newNote', newNote);
+    handleNote('openNote', (key) => controller.openNote(key));
+    handleNote('sendNote', (key, to) => controller.sendNote(key, to));
+    ipcMain.handle('getPeople', answer(() => true, () => controller.getPeople()));
+    ipcMain.handle('forgetPerson', answer(() => true, (_p, _s, [email]) => controller.forgetPerson(email)));
+    handle('respond', (ev, reply) => controller.respond(ev, reply));
   }
 
   function tell(text) {
@@ -427,7 +447,16 @@ function run() {
       { id: 'tasksSide', label: S.tray.tasksSide, submenu: choices('tasksSide', TASKS_SIDES, S.tray.tasksSides) },
       { id: 'note', label: S.tray.note, submenu: choices('note', NOTES, S.tray.notes) },
       { id: 'arrow', label: S.tray.arrow, submenu: choices('arrow', ARROWS, S.tray.arrows) },
-      { label: S.tray.newNote, click: newNote },
+      {
+        label: S.tray.postits,
+        submenu: [
+          { label: S.tray.newNote, click: newNote },
+          { type: 'separator' },
+          { label: S.tray.openAll, click: () => foldAll(false) },
+          { label: S.tray.closeAll, click: () => foldAll(true) },
+          { label: S.tray.lineUp, click: lineUpPostits },
+        ],
+      },
       {
         label: S.tray.reminders,
         submenu: [
@@ -481,16 +510,22 @@ function run() {
     const reminders = createReminders({
       store, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now: Date.now, notify,
     });
+    const invites = createInvites({ store, now: Date.now, notify });
     controller.onState((state) => {
       if (win && !win.isDestroyed()) win.webContents.send('state', state);
       postits.send(TODO, 'state', state);
       syncPostits();
       reminders.check(state);
+      invites.check(state);
       showTasksInMenu();
     });
     setInterval(() => reminders.check(controller.getState()), REMINDERS_EVERY_MS);
 
     controller.onNotes(syncPostits);
+    controller.onArrival((name) => {
+      const mode = toReminderMode(store.getSettings().reminders);
+      if (mode !== 'off') notify({ title: mode === 'named' ? fmt(S.post.arrivedFrom, { name }) : S.post.arrived, body: S.post.openIt });
+    });
     registerIpc();
     createWindow();
     createTray();

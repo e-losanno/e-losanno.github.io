@@ -1,9 +1,10 @@
-/** @typedef {{ id: string, calendarId: string, title: string, start: string, end: string, allDay: boolean, color: string, colorId: string, note: string, location: string, canEdit: boolean, fromGmail: boolean, popups: number[], reminder: string, seriesId: string, originalStart: string }} WidgetEvent */
+/** @typedef {{ id: string, calendarId: string, title: string, start: string, end: string, allDay: boolean, color: string, colorId: string, note: string, location: string, canEdit: boolean, fromGmail: boolean, popups: number[], reminder: string, seriesId: string, originalStart: string, guests: {email: string, name: string, status: string}[], from: string, myStatus: string }} WidgetEvent */
 /** @typedef {{ id: string, summary: string, color: string, accessRole: string, primary: boolean, popups: number[] }} WidgetCalendar */
 /** @typedef {{ status: 'setup'|'signin'|'ok'|'offline'|'auth', lastSync: number|null, events: WidgetEvent[], calendars: WidgetCalendar[], range: {from: string, to: string} }} SyncState */
 
 import S from './strings.js';
 import { EVENT_COLORS, isColorId } from './colors.js';
+import { toEmail } from './people.js';
 
 const DAY_MS = 86400000;
 
@@ -21,7 +22,7 @@ export function newEventId() {
 }
 
 /** Plain text from the HTML-ish description Google returns. */
-function stripHtml(s) {
+export function stripHtml(s) {
   return String(s || '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li)>/gi, '\n')
@@ -49,6 +50,18 @@ function remindersOf(g, cal, allDay) {
   const popups = popupMinutes(overrides);
   if (!overrides.length) return { popups, reminder: 'none' };
   return { popups, reminder: overrides.length === 1 && popups.length === 1 ? String(popups[0]) : 'keep' };
+}
+
+/** Who is invited; or, when the invitation comes from someone else, who that is and our answer. */
+function peopleOf(g) {
+  const all = Array.isArray(g.attendees) ? g.attendees : [];
+  const me = all.find((a) => a.self);
+  const invited = !!me && !!g.organizer && !g.organizer.self;
+  return {
+    guests: all.filter((a) => !a.self && !a.organizer && !a.resource && toEmail(a.email)).map((a) => ({ email: toEmail(a.email), name: a.displayName || '', status: a.responseStatus || '' })),
+    from: invited ? g.organizer.displayName || g.organizer.email || '' : '',
+    myStatus: invited ? me.responseStatus || '' : '',
+  };
 }
 
 /**
@@ -83,6 +96,7 @@ export function toWidgetEvent(g, cal, colors) {
     ...remindersOf(g, cal, allDay),
     seriesId: g.recurringEventId || '',
     originalStart: g.originalStartTime?.dateTime || g.originalStartTime?.date || '',
+    ...peopleOf(g),
   };
 }
 

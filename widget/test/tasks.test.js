@@ -52,7 +52,7 @@ function make(g, { settings = {}, cached = null, tokens = { access_token: 'at', 
     store: {
       getSecret: (n) => data.secrets[n] || null, setSecret: (n, v) => { data.secrets[n] = v; }, clearSecret: (n) => { delete data.secrets[n]; },
       getSettings: () => ({ ...data.settings }), setSettings: (p) => { Object.assign(data.settings, p); },
-      getCache: () => null, setCache: () => {}, getNotes: () => [], setNotes: () => {}, getTasks: () => data.tasks, setTasks: (t) => { data.tasks = t; },
+      getCache: () => null, setCache: () => {}, getNotes: () => [], getPost: () => ({}), setPost: () => {}, setNotes: () => {}, getTasks: () => data.tasks, setTasks: (t) => { data.tasks = t; },
     },
     fetch: g.fetch, timeZone: 'Europe/Rome', now: () => NOW, openExternal: browser,
     setTimer: (fn) => { const id = Symbol('t'); timers.set(id, fn); return id; }, clearTimer: (id) => timers.delete(id),

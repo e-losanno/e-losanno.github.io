@@ -89,6 +89,34 @@ export function withRoom(bounds, { side, size }, sign = 1) {
   return { ...bounds, height: bounds.height + d };
 }
 
+const GAP = 6;
+
+/**
+ * Sticky notes one below the other, in columns beside the calendar, on the side with more room.
+ * @param {{width: number, height: number}[]} sizes
+ * @returns {{x: number, y: number}[]}
+ */
+export function lineUp(calendar, sizes, area) {
+  const [left, right] = [calendar.x - area.x, area.x + area.width - calendar.x - calendar.width];
+  const toRight = right >= left;
+  const end = area.y + area.height;
+  let edge = toRight ? calendar.x + calendar.width : calendar.x;
+  let y = calendar.y;
+  let widest = 0;
+  return sizes.map(({ width, height }) => {
+    if (y + height > end && widest) { // next column, from the top
+      edge += (widest + GAP) * (toRight ? 1 : -1);
+      y = area.y;
+      widest = 0;
+    }
+    const x = toRight ? edge : edge - width;
+    const at = { x: Math.max(area.x, Math.min(x, area.x + area.width - width)), y: Math.max(area.y, Math.min(y, end - height)) };
+    y = at.y + height + GAP;
+    widest = Math.max(widest, width);
+    return at;
+  });
+}
+
 const GRIP = 40; // enough of a window to take it back
 
 /** Whether it can be seen and moved: not left on a screen that is no longer there. */

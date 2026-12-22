@@ -105,6 +105,14 @@ export class PostitWindows {
     if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
   }
 
+  /** Puts them at those places, in the order of keys(). @param {{x: number, y: number}[]} places */
+  move(places) {
+    [...this.#open].forEach(([key, { placed }], i) => {
+      placed.set({ ...placed.get(), ...places[i] });
+      this.#remember(key, placed.get());
+    });
+  }
+
   sendAll(channel, ...args) { for (const key of this.#open.keys()) this.send(key, channel, ...args); }
 
   showAll() { for (const { win } of this.#open.values()) if (!win.isDestroyed()) win.showInactive(); }

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { SyncEngine } from '../src/main/sync.js';
 import { OfflineError, ForbiddenError, NotFoundError } from '../src/main/gcal.js';
 import { AuthError } from '../src/main/oauth.js';
-import { formToGoogleEvent } from '../src/shared/form.js';
+import { formToGoogleEvent, eventToForm } from '../src/shared/form.js';
 import S from '../src/shared/strings.js';
 
 const TZ = 'Europe/Rome';
@@ -360,8 +360,32 @@ describe('SyncEngine writes', () => {
     await engine.start();
     const res = await engine.create(form, 'abc123');
     expect(res).toEqual({ ok: true });
-    expect(client.insertEvent).toHaveBeenCalledWith({ ...formToGoogleEvent(form, TZ), id: 'abc123' });
+    expect(client.insertEvent).toHaveBeenCalledWith({ ...formToGoogleEvent(form, TZ), id: 'abc123' }, {});
     expect(client.listCalendars).toHaveBeenCalledTimes(2);
+  });
+
+  it('people invited: told of the new event, of every change and of its end; those who stay keep their answer', async () => {
+    const { engine, client } = setup();
+    await engine.start();
+    const guests = ['marco@example.com'];
+    await engine.create({ ...form, guests }, 'abc123');
+    expect(client.insertEvent).toHaveBeenCalledWith(expect.objectContaining({ attendees: [{ email: 'marco@example.com' }] }), { notify: 'all' });
+    const g = { attendees: [{ email: 'me@example.com', self: true }, { email: 'Marco@example.com', responseStatus: 'accepted' }, { email: 'out@example.com' }] };
+    client.getEvent = vi.fn(async () => g);
+    const ev = { id: 'e1', calendarId: 'primary', title: form.title, note: form.note || '', start: '2026-12-10T16:00:00+01:00', end: '2026-12-10T17:00:00+01:00', guests: [{ email: 'marco@example.com' }, { email: 'out@example.com' }], from: '', myStatus: '' };
+    const same = eventToForm(ev, TZ);
+    client.patchEvent.mockClear();
+    await engine.update(ev, same);
+    expect(client.patchEvent).not.toHaveBeenCalled();
+    await engine.update(ev, { ...same, guests: ['marco@example.com', 'new@example.com'] });
+    expect(client.patchEvent).toHaveBeenCalledExactlyOnceWith('primary', 'e1', { attendees: [g.attendees[0], g.attendees[1], { email: 'new@example.com' }] }, expect.objectContaining({ notify: 'all' }));
+    await engine.remove(ev);
+    expect(client.deleteEvent).toHaveBeenCalledWith('primary', 'e1', expect.objectContaining({ notify: 'all' }));
+    // An invitation of someone else: only our answer changes, for the whole series.
+    client.patchEvent.mockClear();
+    await engine.respond({ ...ev, id: 'e1_20261210', seriesId: 'e1', from: 'Laura' }, 'declined');
+    expect(client.getEvent).toHaveBeenLastCalledWith('primary', 'e1');
+    expect(client.patchEvent).toHaveBeenCalledExactlyOnceWith('primary', 'e1', { attendees: [{ ...g.attendees[0], responseStatus: 'declined' }, g.attendees[1], g.attendees[2]] }, { notify: 'all' });
   });
 
   it('create without an id generates a base32hex event id', async () => {
@@ -528,7 +552,7 @@ describe('SyncEngine writes', () => {
     it('this one and the next: the series ends before it; from the first, it goes', async () => {
       const { engine, client } = await go();
       expect(await engine.remove(third, 'following')).toEqual({ ok: true });
-      expect(client.patchEvent).toHaveBeenCalledExactlyOnceWith('primary', 'gym', { recurrence: ['RRULE:FREQ=WEEKLY;UNTIL=20261215T165959Z'] });
+      expect(client.patchEvent).toHaveBeenCalledExactlyOnceWith('primary', 'gym', { recurrence: ['RRULE:FREQ=WEEKLY;UNTIL=20261215T165959Z'] }, {});
       expect(client.deleteEvent).not.toHaveBeenCalled();
       await engine.remove({ ...third, originalStart: '2026-12-01T18:00:00+01:00' }, 'following');
       expect(client.deleteEvent.mock.calls[0].slice(0, 2)).toEqual(['primary', 'gym']);

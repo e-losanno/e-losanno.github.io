@@ -52,10 +52,11 @@ export class GoogleApi {
     return this.#handle(retry, opts);
   }
 
-  async #send(method, path, token, { query, body }) {
+  async #send(method, path, token, { query, body, etag }) {
     let url = this.base + path;
     if (query) url += '?' + new URLSearchParams(query).toString();
     const headers = { Authorization: `Bearer ${token}` };
+    if (etag) headers['If-Match'] = etag;
     const init = { method, headers };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';

@@ -66,6 +66,15 @@ export class Store {
     this._write('notes.json', JSON.stringify(notes));
   }
 
+  /** The people, and the sticky notes on their way: see post.js. */
+  getPost() {
+    return this._readJson('post.json') || {};
+  }
+
+  setPost(post) {
+    this._write('post.json', JSON.stringify(post));
+  }
+
   getSecret(name) {
     try {
       return JSON.parse(this.crypto.decrypt(fs.readFileSync(this._path(`${name}.bin`))));

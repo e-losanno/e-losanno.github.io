@@ -9,10 +9,12 @@ import { CalendarClient, ForbiddenError } from './gcal.js';
 import { SyncEngine } from './sync.js';
 import { TasksClient, TaskSync } from './tasks.js';
 import { NoteBook, MAX_TEXT } from './notes.js';
+import { Post } from './post.js';
 import { gridRange } from '../shared/month.js';
 import { localDay } from '../shared/events.js';
 import { isColorId } from '../shared/colors.js';
 import { REPEATS } from '../shared/recurrence.js';
+import { toEmail } from '../shared/people.js';
 import S from '../shared/strings.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -33,7 +35,8 @@ const isForm = (f) => isObject(f) && typeof f.title === 'string' && typeof f.dat
   optional(f.endDate, 'string') && optional(f.allDay, 'boolean') && optional(f.startTime, 'string') &&
   optional(f.endTime, 'string') && optional(f.note, 'string') && (f.colorId === undefined || isColorId(f.colorId)) &&
   (f.reminder === undefined || isReminder(f.reminder)) && (f.repeat === undefined || REPEATS.includes(f.repeat)) &&
-  (!f.repeatUntil || (typeof f.repeatUntil === 'string' && DAY.test(f.repeatUntil)));
+  (!f.repeatUntil || (typeof f.repeatUntil === 'string' && DAY.test(f.repeatUntil))) &&
+  (f.guests === undefined || (Array.isArray(f.guests) && f.guests.length <= 50 && f.guests.every((e) => toEmail(e) === e && e)));
 const isEvent = (ev) => isObject(ev) && typeof ev.id === 'string' && ev.id !== '' &&
   typeof ev.calendarId === 'string' && ev.calendarId !== '' &&
   optional(ev.seriesId, 'string') && optional(ev.originalStart, 'string');
@@ -86,11 +89,16 @@ export function createController({
   const push = () => { for (const cb of [...listeners]) { try { cb(getState()); } catch { /* must not break syncing */ } } };
   const tasksClient = new TasksClient({ fetch: timedFetch, tokens });
   const noteListeners = new Set();
+  const tellNotes = () => {
+    const list = getNotes();
+    for (const cb of [...noteListeners]) { try { cb(list); } catch { /* must not break syncing */ } }
+  };
+  const getNotes = () => notes.list.map((n) => ({ ...n, sent: post.sentOf(n.key) }));
   const notes = new NoteBook({
     client: tasksClient,
     store,
     online: () => engine.state.status === 'ok' && tasks.on && !tasks.state.error,
-    onChange: () => { for (const cb of [...noteListeners]) { try { cb(notes.list); } catch { /* must not break syncing */ } } },
+    onChange: tellNotes,
     later,
     cancel,
   });
@@ -104,6 +112,19 @@ export function createController({
     clearTimer,
   });
   engine.onChange(push);
+  const arrivals = new Set();
+  const post = new Post({
+    client, store, notes, timeZone, now,
+    online: () => engine.state.status === 'ok',
+    onChange: tellNotes,
+    onArrive: (from) => { for (const cb of [...arrivals]) { try { cb(from); } catch { /* must not break syncing */ } } },
+  });
+  let checked = null;
+  engine.onChange(({ status, lastSync }) => { // with every round of the calendar
+    if (status !== 'ok' || lastSync === checked || lastSync === null) return;
+    checked = lastSync;
+    post.check();
+  });
 
   /** The loopback listener of the sign-in in progress, if any. */
   let pendingSignIn = null;
@@ -219,6 +240,7 @@ export function createController({
       engine.clear();
       tasks.clear();
       notes.clear();
+      post.clear();
       engine.setStatus('signin');
       return { ok: true };
     },
@@ -231,6 +253,7 @@ export function createController({
       engine.clear();
       tasks.clear();
       notes.clear();
+      post.clear();
       engine.setStatus(readClient() ? 'signin' : 'setup');
       try { store.clearSecret('tokens'); } catch { /* the engine is signed out anyway */ }
       return { ok: true };
@@ -238,17 +261,25 @@ export function createController({
 
     async create(form, eventId) {
       if (!isForm(form) || !isEventId(eventId)) return BAD_INPUT;
+      for (const email of form.guests || []) post.remember({ email });
       return guarded(() => engine.create(form, eventId));
     },
 
     async update(ev, form, scope = 'this') {
       if (!isEvent(ev) || !isForm(form) || !['this', 'all'].includes(scope)) return BAD_INPUT;
+      for (const email of form.guests || []) post.remember({ email });
       return guarded(() => engine.update(ev, form, scope));
     },
 
     async remove(ev, scope = 'this') {
       if (!isEvent(ev) || !['this', 'following', 'all'].includes(scope)) return BAD_INPUT;
       return guarded(() => engine.remove(ev, scope));
+    },
+
+    /** The answer to an invitation. */
+    async respond(ev, answer) {
+      if (!isEvent(ev) || !['accepted', 'tentative', 'declined'].includes(answer)) return BAD_INPUT;
+      return guarded(() => engine.respond(ev, answer));
     },
 
     async refresh() {
@@ -306,7 +337,7 @@ export function createController({
 
     // --- sticky notes ---
 
-    getNotes() { return notes.list; },
+    getNotes,
     onNotes(cb) {
       noteListeners.add(cb);
       return () => noteListeners.delete(cb);
@@ -317,5 +348,23 @@ export function createController({
       if (typeof text === 'string' && text.length <= MAX_TEXT) notes.write(key, text);
     },
     removeNote(key) { notes.remove(key); },
+    openNote(key) { notes.open(key); },
+
+    // --- other people ---
+
+    getPeople() { return post.book; },
+    forgetPerson(email) { if (typeof email === 'string') post.forget(email); },
+    /** @param {{email: string, name?: string, me?: string}} to */
+    async sendNote(key, to) {
+      if (!isObject(to) || typeof to.email !== 'string' || !optional(to.name, 'string') || !optional(to.me, 'string')) return BAD_INPUT;
+      const r = await guarded(() => post.send(key, to));
+      if (r.ok) tellNotes();
+      return r;
+    },
+    /** @param {(from: string) => void} cb a sticky note arrived */
+    onArrival(cb) {
+      arrivals.add(cb);
+      return () => arrivals.delete(cb);
+    },
   };
 }

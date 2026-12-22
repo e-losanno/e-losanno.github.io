@@ -51,6 +51,7 @@ export function createReminders({ store, timeZone, now, notify }) {
       const due = [];
       let changed = false;
       for (const ev of events) {
+        if (ev.myStatus === 'declined') continue;
         for (const minutes of Array.isArray(ev.popups) ? ev.popups : []) {
           const start = startMsOf(ev, timeZone);
           const at = start - minutes * MIN_MS;

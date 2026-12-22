@@ -3,12 +3,16 @@ import { AuthError } from './oauth.js';
 import { addDays, localDay, newEventId } from '../shared/events.js';
 import { formToGoogleEvent, eventToForm, formToPatch, formToSeriesPatch, validateForm } from '../shared/form.js';
 import { endBefore } from '../shared/recurrence.js';
+import { mergeGuests } from '../shared/people.js';
 import S from '../shared/strings.js';
 
 /** @typedef {import('../shared/events.js').SyncState} SyncState */
 
 const UPCOMING_DAYS = 60;
 /** States in which the engine never talks to Google and never polls. */
+/** The other people of an event are told of every change. */
+const toldTo = (...lists) => (lists.some((l) => l?.length) ? { notify: 'all' } : {});
+const sameGuests = (a, b) => a.length === b.length && a.every((e) => b.includes(e));
 const IDLE = new Set(['setup', 'signin', 'auth']);
 
 export class SyncEngine {
@@ -102,7 +106,7 @@ export class SyncEngine {
   create(form, eventId = newEventId()) {
     const v = validateForm(form);
     if (!v.ok) return Promise.resolve(v);
-    return this.#write(null, () => this.client.insertEvent({ ...formToGoogleEvent(form, this.timeZone), id: eventId }));
+    return this.#write(null, () => this.client.insertEvent({ ...formToGoogleEvent(form, this.timeZone), id: eventId }, toldTo(form.guests)));
   }
 
   /** @param {'this'|'all'} [scope] for an event of a series: only it, or the whole series */
@@ -112,16 +116,38 @@ export class SyncEngine {
     if (scope === 'all' && ev.seriesId) return this.#write(ev, () => this.#updateSeries(ev, form));
     return this.#write(ev, () => {
       const patch = formToPatch(eventToForm(ev, this.timeZone), form, this.timeZone);
-      if (Object.keys(patch).length === 0) return null; // nothing changed: no API call, no refresh
-      return this.client.patchEvent(ev.calendarId, ev.id, patch, { fromGmail: ev.fromGmail });
+      if (Object.keys(patch).length === 0 && !this.#newGuests(ev, form)) return null; // nothing changed: no API call, no refresh
+      return this.#patch(ev, ev.id, patch, form);
+    });
+  }
+
+  /** @returns {string[]|null} null: the same as before */
+  #newGuests(ev, form) {
+    return form.guests && !ev.from && !sameGuests(form.guests, (ev.guests || []).map((g) => g.email)) ? form.guests : null;
+  }
+
+  async #patch(ev, id, patch, form) {
+    const guests = this.#newGuests(ev, form);
+    // Read first: those who stay keep the answer they gave.
+    const attendees = guests ? { attendees: mergeGuests((await this.client.getEvent(ev.calendarId, id))?.attendees || [], guests) } : {};
+    await this.client.patchEvent(ev.calendarId, id, { ...patch, ...attendees }, { fromGmail: ev.fromGmail, ...toldTo(ev.guests, form.guests) });
+  }
+
+  /** Our answer to an invitation, for the whole series. @param {'accepted'|'tentative'|'declined'} answer */
+  respond(ev, answer) {
+    return this.#write(ev, async () => {
+      const id = ev.seriesId || ev.id;
+      const g = await this.client.getEvent(ev.calendarId, id);
+      const attendees = (g?.attendees || []).map((a) => (a.self ? { ...a, responseStatus: answer } : a));
+      await this.client.patchEvent(ev.calendarId, id, { attendees }, { notify: 'all' });
     });
   }
 
   /** @param {'this'|'following'|'all'} [scope] */
   remove(ev, scope = 'this') {
-    if (scope === 'all' && ev.seriesId) return this.#write(ev, () => this.client.deleteEvent(ev.calendarId, ev.seriesId));
+    if (scope === 'all' && ev.seriesId) return this.#write(ev, () => this.client.deleteEvent(ev.calendarId, ev.seriesId, toldTo(ev.guests, ev.from)));
     if (scope === 'following' && ev.seriesId) return this.#write(ev, () => this.#endSeries(ev));
-    return this.#write(ev, () => this.client.deleteEvent(ev.calendarId, ev.id, { fromGmail: ev.fromGmail }));
+    return this.#write(ev, () => this.client.deleteEvent(ev.calendarId, ev.id, { fromGmail: ev.fromGmail, ...toldTo(ev.guests, ev.from) }));
   }
 
   // --- internals ---
@@ -130,7 +156,7 @@ export class SyncEngine {
     const series = await this.client.getEvent(ev.calendarId, ev.seriesId);
     const day = series.start.date || localDay(Date.parse(series.start.dateTime), this.timeZone);
     const patch = formToSeriesPatch(eventToForm(ev, this.timeZone), form, day, this.timeZone);
-    if (Object.keys(patch).length) await this.client.patchEvent(ev.calendarId, ev.seriesId, patch);
+    if (Object.keys(patch).length || this.#newGuests(ev, form)) await this.#patch(ev, ev.seriesId, patch, form);
   }
 
   /** Deletes an event of a series and all the later ones. */
@@ -138,8 +164,8 @@ export class SyncEngine {
     const series = await this.client.getEvent(ev.calendarId, ev.seriesId);
     const at = ev.originalStart || ev.start;
     const first = series.start.date || series.start.dateTime;
-    if (Date.parse(at) <= Date.parse(first)) await this.client.deleteEvent(ev.calendarId, ev.seriesId);
-    else await this.client.patchEvent(ev.calendarId, ev.seriesId, { recurrence: endBefore(series.recurrence || [], at) });
+    if (Date.parse(at) <= Date.parse(first)) await this.client.deleteEvent(ev.calendarId, ev.seriesId, toldTo(ev.guests, ev.from));
+    else await this.client.patchEvent(ev.calendarId, ev.seriesId, { recurrence: endBefore(series.recurrence || [], at) }, toldTo(ev.guests));
   }
 
   #today() {

@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, withRoom, withinReach, placeBeside } from '../src/main/placement.js';
+import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, withRoom, withinReach, placeBeside, lineUp } from '../src/main/placement.js';
 import S from '../src/shared/strings.js';
 
 const area = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -99,4 +99,16 @@ test('sticky notes: found again only where they can be reached, new ones beside 
   expect(new Set(taken.slice(0, 12).map((t) => `${t.x},${t.y}`)).size).toBe(12);
   for (const t of taken) expect(t.x >= 0 && t.x + t.width <= 1920 && t.y >= 0 && t.y + t.height <= 1040).toBe(true);
   expect(placeBeside({ ...calendar, x: 1650 }, size, area).x).toBe(1420); // on its left at the edge of the screen
+});
+
+test('notes put in order: in columns, none over another, all on the screen', () => {
+  const sizes = [...Array(9)].map((_, i) => ({ width: 230 + (i % 2) * 40, height: i % 3 ? 230 : 50 }));
+  for (const calendar of [{ x: 100, y: 300, width: 260, height: 380 }, { x: 1600, y: 0, width: 260, height: 380 }]) {
+    const boxes = lineUp(calendar, sizes, area).map((p, i) => ({ ...p, ...sizes[i] }));
+    for (const [i, a] of boxes.entries()) {
+      expect(a.x >= 0 && a.x + a.width <= 1920 && a.y >= 0 && a.y + a.height <= 1040).toBe(true);
+      for (const b of [...boxes.slice(i + 1), calendar]) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+    }
+  }
+  expect(lineUp({ x: 100, y: 300, width: 260, height: 380 }, [], area)).toEqual([]);
 });

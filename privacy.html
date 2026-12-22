@@ -17,13 +17,18 @@
 <li>l'elenco dei calendari dell'account (solo lettura);</li>
 <li>gli eventi dei calendari, per mostrarli, crearli, modificarli ed eliminarli su richiesta dell'utente;</li>
 <li>le cose da fare di Google Tasks, solo se l'utente attiva la lista: per mostrarle, crearle, modificarle, segnarle come fatte ed eliminarle;</li>
-<li>i post-it scritti dall'utente: se la lista delle cose da fare è attiva, vengono salvati anche in Google Tasks, in una lista chiamata "Post-it"; altrimenti restano solo sul computer.</li>
+<li>i post-it scritti dall'utente: se la lista delle cose da fare è attiva, vengono salvati anche in Google Tasks, in una lista chiamata "Post-it"; altrimenti restano solo sul computer;</li>
+<li>le persone a cui l'utente manda un post-it o un invito, o da cui ne riceve: il loro indirizzo email e il nome.</li>
 </ul>
 
 <h2>Dove vengono conservati</h2>
 <p>I dati restano nell'account Google dell'utente. Sul computer dove è installata, l'applicazione salva solo una copia degli eventi, delle cose da fare e dei post-it per mostrarli anche senza internet e le chiavi di accesso a Google, cifrate con la protezione di Windows.</p>
-<p>L'applicazione non ha server propri e non invia i dati a nessuno oltre a Google. Non li vende, non li condivide con terzi e non li usa per pubblicità.</p>
+<p>L'applicazione non ha server propri e non invia i dati a nessuno oltre a Google e alle persone scelte dall'utente (vedi sotto). Non li vende, non li condivide con terzi e non li usa per pubblicità.</p>
 <p>Una volta al giorno l'applicazione chiede a GitHub se esiste una versione più recente e, se c'è, la scarica. In questa richiesta non ci sono dati dell'account Google né del calendario.</p>
+
+<h2>Post-it e inviti mandati ad altre persone</h2>
+<p>Quando l'utente manda un post-it o invita qualcuno a un appuntamento, l'applicazione crea un invito di Google Calendar per l'indirizzo scelto. La persona riceve il testo del post-it o i dati dell'appuntamento, il nome e l'indirizzo email di chi li manda. Google può mandarle anche un'email. Succede solo quando l'utente lo chiede.</p>
+<p>L'elenco delle persone resta sul computer dell'utente. Si possono togliere una per una; "Disconnetti account" cancella tutto l'elenco.</p>
 
 <h2>Uso limitato dei dati di Google</h2>
 <p>L'uso e il trasferimento delle informazioni ricevute dalle API di Google rispettano le <a href="https://developers.google.com/terms/api-services-user-data-policy">Norme sui dati utente dei servizi API di Google</a>, inclusi i requisiti di uso limitato.</p>

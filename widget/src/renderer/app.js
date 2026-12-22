@@ -4,6 +4,7 @@ import S, { fmt } from '../shared/strings.js';
 import { buildMonthGrid, nextEvents } from '../shared/month.js';
 import { validateForm, eventToForm } from '../shared/form.js';
 import { toLook, arrowsFor, isSmall, isLow, SIDES } from '../shared/look.js';
+import { toEmails } from '../shared/people.js';
 import { COLOR_CHOICES, EVENT_COLORS } from '../shared/colors.js';
 import { REPEATS } from '../shared/recurrence.js';
 import { newEventId, localDay, eventDays } from '../shared/events.js';
@@ -67,6 +68,9 @@ let cal = { width: window.innerWidth, height: window.innerHeight };
 let small = false;
 let low = false;
 let hideListTimer = null;
+/** @type {{email: string, name: string}[]} */
+let people = [];
+const readPeople = async () => { people = (await call(() => api.getPeople()))?.people || []; };
 
 // --- small helpers ---
 
@@ -168,11 +172,14 @@ function rowTime(ev, day) {
   return localDay(start, tz) === day ? hhmm(start) : '';
 }
 
+/** Invitations still to answer, and those refused, look different. */
+const answerClass = (ev) => ({ needsAction: 'to-answer', declined: 'refused' })[ev.myStatus] || '';
+
 /** A clickable list row: a bold left column and the coloured event text. */
 function eventRow(ev, left, text) {
   const tx = el('span', { cls: 'tx', text });
   tx.style.setProperty('--c', safeColor(ev.color));
-  return el('button', { cls: 'row', attrs: { type: 'button' }, on: { click: () => openView(detailView(ev)) } },
+  return el('button', { cls: `row ${answerClass(ev)}`, attrs: { type: 'button' }, on: { click: () => openView(detailView(ev)) } },
     el('span', { cls: 'd', text: left }), tx);
 }
 
@@ -209,7 +216,7 @@ function cellNode(c) {
   node.append(el('span', { cls: 'n', text: String(c.day) }));
   c.events.forEach((ev, i) => {
     const label = el('button', {
-      cls: 'e', text: ev.title, attrs: { type: 'button', title: ev.title },
+      cls: `e ${answerClass(ev)}`, text: ev.title, attrs: { type: 'button', title: ev.title },
       on: { click: (e) => { e.stopPropagation(); openView(detailView(ev)); } },
     });
     paint(label, ev.color);
@@ -330,7 +337,7 @@ function fit(box, rows, tasks) {
 function eventsSection(box) {
   const inside = box === $('upcoming');
   const t = today();
-  const evs = nextEvents(state.events, Date.now(), !inside ? UPCOMING_ROWS_OUT : small || low ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
+  const evs = nextEvents(state.events.filter((ev) => ev.myStatus !== 'declined'), Date.now(), !inside ? UPCOMING_ROWS_OUT : small || low ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
   const rows = evs.map((ev) => {
     const first = eventDays(ev, tz)[0];
     const day = first < t ? t : first;
@@ -801,13 +808,37 @@ function reminderOptions(ev, allDay, initial) {
   ];
 }
 
+/** The people to invite: those already known with a click, others by their address. */
+function guestPicker(ev, chosen) {
+  const known = [...people, ...(ev?.guests || []).filter((g) => !people.some((p) => p.email === g.email))];
+  const boxes = known.map(({ email, name }) => {
+    const box = el('input', { attrs: { type: 'checkbox', value: email } });
+    box.checked = chosen.includes(email);
+    return el('label', { cls: 'guest', attrs: { title: email } }, box, el('span', { text: name || email }));
+  });
+  const more = input('f-guests', 'text', '');
+  more.placeholder = S.invites.placeholder;
+  more.autocomplete = 'off';
+  const hint = el('p', { cls: 'told', text: S.invites.told });
+  /** @returns {string[]|null} null: an address is wrong */
+  const value = () => {
+    const others = toEmails(more.value);
+    return others && [...new Set([...boxes.map((b) => b.firstChild).filter((b) => b.checked).map((b) => b.value), ...others])];
+  };
+  const node = el('div', { cls: 'guests' }, el('label', { text: S.invites.field, attrs: { for: 'f-guests' } }), boxes.length ? el('div', { cls: 'guest-list' }, ...boxes) : null, more, hint);
+  const show = () => { hint.hidden = value()?.length === 0; };
+  node.addEventListener('input', show);
+  show();
+  return { node, value };
+}
+
 /** @param {{ev?: object, date?: string, scope?: 'this'|'all'}} what scope is for an event of a series */
 function formView({ ev = null, date = null, scope = 'this' }) {
   // One id per new-event form: a retry after an uncertain save cannot duplicate it.
   const eventId = ev ? null : newEventId();
   const init = ev ? eventToForm(ev, tz) : {
     title: '', date, endDate: date, allDay: false, startTime: '09:00', endTime: '10:00', note: '', colorId: '',
-    reminder: 'default', repeat: '', repeatUntil: '',
+    reminder: 'default', repeat: '', repeatUntil: '', guests: [],
   };
 
   const build = () => {
@@ -825,6 +856,7 @@ function formView({ ev = null, date = null, scope = 'this' }) {
     const note = el('textarea', { attrs: { id: 'f-note', rows: '2' } });
     note.value = v.note;
     const color = colorPicker(v.colorId || '');
+    const guests = ev?.from ? null : guestPicker(ev, v.guests); // only who made the event invites
     const times = el('div', { cls: 'two' }, field(S.start, start), field(S.end, end));
     times.hidden = allDay.checked;
     const wholeSeries = scope === 'all';
@@ -849,6 +881,7 @@ function formView({ ev = null, date = null, scope = 'this' }) {
       title: title.value, date: dateIn.value, endDate: endIn.value || dateIn.value, allDay: allDay.checked,
       startTime: start.value, endTime: end.value, note: note.value, colorId: color.value(),
       reminder: reminder.value, repeat: repeat.value, repeatUntil: repeat.value ? until.value : '',
+      ...(guests ? { guests: guests.value() } : {}),
     });
 
     let prevDate = dateIn.value;
@@ -880,6 +913,7 @@ function formView({ ev = null, date = null, scope = 'this' }) {
       times,
       field(S.reminder, reminder),
       repeatRow,
+      guests?.node,
       field(S.note, note),
       err,
       el('div', { cls: 'btns' }, cancel, save));
@@ -887,11 +921,13 @@ function formView({ ev = null, date = null, scope = 'this' }) {
       e.preventDefault();
       if (busy) return;
       const f = read();
+      if (f.guests === null) { err.textContent = S.errEmail; return; }
       const valid = validateForm(f);
       if (!valid.ok) { err.textContent = valid.error; return; }
       if (!writable()) return;
       err.textContent = '';
       const r = await busyCall(save, S.saving, [cancel], () => (ev ? api.update(ev, f, scope) : api.create(f, eventId)));
+      if (f.guests?.length) readPeople();
       settle(r, err);
     });
     return card('', form);
@@ -914,8 +950,27 @@ function detailView(ev) {
       ev.seriesId ? el('p', { cls: 'series', text: S.repeating }) : null,
       ev.location ? el('p', { cls: 'where', text: ev.location, attrs: { title: S.location } }) : null,
       ev.note ? el('p', { cls: 'note', text: ev.note }) : null,
+      ev.from ? answerView(ev) : null,
+      ev.guests?.length ? el('p', { cls: 'guests-said', text: `${S.invites.guests}: ${ev.guests.map(guestText).join(', ')}` }) : null,
       el('div', { cls: 'btns' }, del, el('span', { cls: 'grow' }), close, edit));
   };
+}
+
+const nameOf = (email, name) => people.find((p) => p.email === email)?.name || name || email;
+const guestText = (g) => `${nameOf(g.email, g.name)} (${S.invites.status[g.status] || S.invites.status.needsAction})`;
+
+/** Yes, maybe or no to an invitation. */
+function answerView(ev) {
+  const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
+  const buttons = Object.entries(S.invites.answers).map(([answer, text]) => {
+    const b = writeAction(button(text, 'btn', async () => {
+      if (busy || ev.myStatus === answer) return;
+      err.textContent = '';
+      settle(await busyCall(b, S.saving, buttons.filter((x) => x !== b), () => api.respond(ev, answer)), err);
+    }, { 'aria-pressed': String(ev.myStatus === answer) }));
+    return b;
+  });
+  return el('div', { cls: 'answer' }, el('p', { text: fmt(S.invites.ask, { name: nameOf(ev.from, '') }) }), el('div', { cls: 'btns' }, ...buttons), err);
 }
 
 function editSeriesView(ev) {
@@ -1225,7 +1280,9 @@ async function start() {
   });
   for (const id of ['grid', 'upcoming', 'status']) below.observe($(id));
   api.onNotice(showNotice);
+  if (FREE) api.onFold((v) => { if (v !== folded) { setFolded(v); tellFold(); } });
   setLook(await call(() => api.getLook()));
+  readPeople();
   if (FREE) setFolded((await call(() => api.getPostit()))?.folded === true);
   let pushed = false;
   api.onState((s) => { pushed = true; setState(s); });

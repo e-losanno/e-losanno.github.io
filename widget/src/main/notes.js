@@ -16,6 +16,9 @@ export const MAX_TEXT = 8000;
  * @property {string|null} listId
  * @property {string} text
  * @property {boolean} dirty Google does not have this text yet
+ * @property {string} [from] who sent it
+ * @property {string} [color] as the sender had it
+ * @property {boolean} [fresh] arrived and not opened yet
  * @property {boolean} [gone] thrown away here, not yet there
  * @property {string} [sent] text of a first save that never got an answer: it may have arrived
  */
@@ -43,9 +46,28 @@ export class NoteBook {
     }
   }
 
-  /** @returns {{key: string, text: string, synced: boolean}[]} */
+  /** @returns {{key: string, text: string, synced: boolean, from?: string, color?: string, fresh?: boolean}[]} */
   get list() {
-    return [...this.#notes.values()].filter((n) => !n.gone).map((n) => ({ key: n.key, text: n.text, synced: !n.dirty }));
+    return [...this.#notes.values()].filter((n) => !n.gone).map(({ key, text, dirty, from, color, fresh }) => ({
+      key, text, synced: !dirty, ...(from ? { from, color, fresh: fresh === true } : {}),
+    }));
+  }
+
+  /** One that someone sent. */
+  receive({ text, from, color }) {
+    const key = this.newKey();
+    this.#notes.set(key, { key, id: null, listId: null, text, dirty: true, from, color, fresh: true });
+    this.flush(); // its sender is about to know that it arrived
+    this.#changed();
+    return key;
+  }
+
+  /** The letter was opened. */
+  open(key) {
+    const n = this.#notes.get(key);
+    if (!n?.fresh) return;
+    n.fresh = false;
+    this.#changed();
   }
 
   create() {

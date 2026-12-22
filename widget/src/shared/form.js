@@ -7,8 +7,8 @@ import { toRecurrence } from './recurrence.js';
  * (missing/empty means same as date). Times are HH:MM. colorId is Google's
  * event colour, '' for the calendar's own. reminder is 'default', 'none',
  * 'keep' (several reminders, set elsewhere) or minutes before the start.
- * repeat and repeatUntil only turn a single event into a series.
- * @typedef {{ title: string, date: string, endDate: string, allDay: boolean, startTime: string, endTime: string, note: string, colorId?: string, reminder?: string, repeat?: string, repeatUntil?: string }} EventForm
+ * guests are email addresses. repeat and repeatUntil only turn a single event into a series.
+ * @typedef {{ title: string, date: string, endDate: string, allDay: boolean, startTime: string, endTime: string, note: string, colorId?: string, reminder?: string, repeat?: string, repeatUntil?: string, guests?: string[] }} EventForm
  */
 
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -53,6 +53,7 @@ export function formToGoogleEvent(f, timeZone) {
     summary: f.title.trim(), description: f.note || '', ...(f.colorId ? { colorId: f.colorId } : {}),
     ...(setsReminder(f.reminder) ? { reminders: toReminders(f.reminder) } : {}),
     ...(f.repeat ? { recurrence: toRecurrence(f.repeat, f.repeatUntil, f.allDay, timeZone) } : {}),
+    ...(f.guests?.length ? { attendees: f.guests.map((email) => ({ email })) } : {}),
     ...startEnd(f, timeZone),
   };
 }
@@ -117,7 +118,7 @@ function localTime(iso, timeZone) {
  * @returns {EventForm}
  */
 export function eventToForm(ev, timeZone) {
-  const base = { title: ev.title, note: ev.note || '', colorId: ev.colorId || '', reminder: ev.reminder || 'default', repeat: '', repeatUntil: '' };
+  const base = { title: ev.title, note: ev.note || '', colorId: ev.colorId || '', reminder: ev.reminder || 'default', repeat: '', repeatUntil: '', guests: (ev.guests || []).map((g) => g.email) };
   if (ev.allDay) {
     const endDate = addDays(ev.end, -1);
     return { ...base, date: ev.start, endDate: endDate < ev.start ? ev.start : endDate, allDay: true, startTime: '09:00', endTime: '10:00' };

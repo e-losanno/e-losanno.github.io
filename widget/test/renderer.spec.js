@@ -128,6 +128,12 @@ function installFake(strings) {
     colorNote: async (color) => { calls.push({ name: 'colorNote', args: [color] }); },
     removeNote: async () => { calls.push({ name: 'removeNote', args: [] }); },
     newNote: async () => { calls.push({ name: 'newNote', args: [] }); },
+    openNote: async () => { calls.push({ name: 'openNote', args: [] }); },
+    onFold: (cb) => { window.__fake.fold = cb; },
+    getPeople: async () => window.__fake.people || { me: '', people: [] },
+    forgetPerson: async (email) => { calls.push({ name: 'forgetPerson', args: [email] }); },
+    sendNote: (to) => call('sendNote', [to], { ok: true }),
+    respond: (ev, answer) => call('respond', [ev, answer], { ok: true }),
     timeZone: 'Europe/Rome',
   };
 }
@@ -1048,7 +1054,7 @@ try {
     });
     await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
     await p2.addInitScript(installFake, S);
-    await p2.addInitScript((x) => { window.__fake.postit = x; }, postit);
+    await p2.addInitScript((x) => { window.__fake.postit = x; window.__fake.people = x?.people; }, postit);
     await p2.goto(`${base}/src/renderer/${page}`);
     await p2.waitForSelector(ready, { state: 'attached' });
     const setLook = (l) => p2.evaluate((x) => window.__fake.look({ background: 'clear', theme: 'none', side: 'bottom', ...x }), l);
@@ -1217,6 +1223,126 @@ try {
     }
   });
 
+  separate('a note that someone sent: a closed envelope, that opens with a click', async () => {
+    for (const [theme, reduced] of [['none', false], ['christmas', false], ['none', true]]) {
+      const { ctx2, p2 } = await widget(230, 230, null, { theme }, 'note.html', '#text', { key: 'k', text: 'Ci vediamo alle 8?\n\n— Marco', synced: false, folded: false, color: 'pink', from: 'Marco', fresh: true });
+      if (reduced) await p2.emulateMedia({ reducedMotion: 'reduce' });
+      await p2.waitForSelector('#letter');
+      ok(!(await p2.locator('#todo').isVisible()) && !(await p2.locator('body').innerText()).includes('vediamo'), 'closed: nothing to read');
+      eq([await p2.locator('#sender').textContent(), await p2.locator('#open-letter').getAttribute('aria-label')], ['Da Marco', 'Apri il post-it di Marco'], 'from');
+      await p2.waitForTimeout(1200);
+      const box = await p2.locator('#open-letter').boundingBox();
+      ok(box.x >= 6 && box.x + box.width <= 224 && box.y >= 6, `whole ${JSON.stringify(box)}`);
+      if (!reduced) await p2.screenshot({ path: path.join(OUT, `busta-${theme}.png`) });
+      await p2.evaluate(() => window.__fake.fold(true)); // "close all" leaves letters as they are
+      ok(await p2.locator('#letter').isVisible(), 'still a letter');
+      await p2.locator('#open-letter').click({ force: true });
+      await p2.waitForTimeout(500);
+      if (!reduced) await p2.screenshot({ path: path.join(OUT, `busta-${theme}-apre.png`) });
+      await p2.waitForSelector('#todo');
+      eq([(await p2.evaluate(() => window.__fake.callsOf('openNote'))).length, await p2.locator('#title').textContent(), await p2.locator('#letter').isVisible()], [1, 'Da Marco', false], 'open');
+      ok((await p2.locator('#text').inputValue()).startsWith('Ci vediamo'), 'text');
+      await p2.waitForTimeout(500);
+      if (!reduced) await p2.screenshot({ path: path.join(OUT, `busta-${theme}-aperta.png`) });
+      await ctx2.close();
+    }
+  });
+
+  separate('sending a note: a new person, a known one, errors, forgotten', async () => {
+    const people = { me: '', people: [] };
+    const { ctx2, p2 } = await widget(230, 230, null, {}, 'note.html', '#text', { key: 'k', text: 'Ciao', synced: true, folded: false, color: 'yellow', people });
+    const sentTo = () => p2.evaluate(() => window.__fake.callsOf('sendNote').map((c) => c.args[0]));
+    await p2.locator('#send').click();
+    await p2.waitForSelector('#post');
+    ok(!(await p2.locator('#text').isVisible()), 'the form takes the place of the text');
+    await p2.screenshot({ path: path.join(OUT, 'manda-nuovo.png') });
+    await p2.evaluate((e) => { (window.__fake.results.sendNote ||= []).push({ ok: false, error: e }); }, S.errEmail);
+    await p2.locator('#email').fill('marco');
+    await p2.locator('#go').click();
+    await p2.waitForFunction((e) => document.querySelector('#post-err').textContent === e, S.errEmail);
+    await p2.locator('#email').fill('marco@example.com');
+    await p2.locator('#name').fill('Marco');
+    await p2.locator('#me').fill('Anna');
+    await p2.locator('#me').press('Enter');
+    await p2.waitForSelector('#post', { state: 'hidden' });
+    eq((await sentTo()).at(-1), { email: 'marco@example.com', name: 'Marco', me: 'Anna' }, 'sent');
+    ok(await p2.locator('#plane').isVisible(), 'flies away');
+    await p2.evaluate(() => window.__fake.note({ text: 'Ciao', synced: true, sent: { name: 'Marco', got: false } }));
+    eq(await p2.locator('#sent').textContent(), 'Mandato a Marco', 'on its way');
+    await p2.evaluate(() => window.__fake.note({ text: 'Ciao', synced: true, sent: { name: 'Marco', got: true } }));
+    eq(await p2.locator('#sent').textContent(), 'Marco l’ha ricevuto ✓', 'received');
+    await p2.screenshot({ path: path.join(OUT, 'manda-ricevuto.png') });
+    await p2.evaluate(() => { window.__fake.people = { me: 'Anna', people: [{ email: 'marco@example.com', name: 'Marco' }, { email: 'laura.bianchi.lunghissima@example.com', name: '' }, { email: 'x@example.com', name: 'Zia Pina' }] }; });
+    await p2.locator('#send').click();
+    await p2.waitForSelector('.person');
+    ok(!(await p2.locator('#email').isVisible()) && !(await p2.locator('#me').isVisible()), 'known: nothing to write');
+    await p2.screenshot({ path: path.join(OUT, 'manda-persone.png') });
+    await p2.getByRole('radio', { name: 'Zia Pina' }).click();
+    await p2.locator('#go').click();
+    await p2.waitForSelector('#post', { state: 'hidden' });
+    eq((await sentTo()).at(-1).email, 'x@example.com', 'to the chosen one');
+    await p2.locator('#send').click();
+    await p2.waitForSelector('.person');
+    await p2.getByRole('button', { name: S.post.forget.replace('{name}', 'Marco') }).click();
+    eq([await p2.evaluate(() => window.__fake.callsOf('forgetPerson').map((c) => c.args[0])), await p2.getByRole('radio', { name: 'Marco' }).count()], [['marco@example.com'], 0], 'forgotten');
+    await p2.keyboard.press('Escape');
+    // Closed: the first words only with the mouse on it.
+    await p2.evaluate(() => window.__fake.fold(true));
+    await p2.evaluate(() => document.documentElement.dispatchEvent(new MouseEvent('mouseleave')));
+    eq(await p2.locator('#title').textContent(), S.notes.list, 'closed: private');
+    await p2.evaluate(() => document.documentElement.dispatchEvent(new MouseEvent('mouseenter')));
+    eq(await p2.locator('#title').textContent(), 'Ciao', 'with the mouse on it');
+    await p2.setViewportSize({ width: 190, height: 130 });
+    await p2.evaluate(() => window.__fake.fold(false));
+    await p2.locator('#send').click();
+    const boxes = await p2.locator('.tasks-head > *').evaluateAll((l) => l.map((n) => { const b = n.getBoundingClientRect(); return [b.left, b.right]; }));
+    ok(boxes.every(([, r], i) => r <= 184 && (!i || boxes[i][0] >= boxes[i - 1][1] - 0.5)), `smallest: ${JSON.stringify(boxes)}`);
+    await ctx2.close();
+  });
+
+  separate('invitations: people to invite, answers, how they look', async () => {
+    for (const [width, height] of [[460, 600], [260, 380]]) {
+      const at = `${width}x${height}`;
+      const { ctx2, p2 } = await widget(width, height, null, {}, 'index.html', '.c', { people: { me: 'Anna', people: [{ email: 'marco@example.com', name: 'Marco' }, { email: 'laura@example.com', name: 'Laura' }] } });
+      const day = (d, h) => `2026-12-${d}T${h}:00:00+01:00`;
+      const base = { calendarId: 'primary', allDay: false, color: '#0a5cff', note: '', location: '', canEdit: true, fromGmail: false, guests: [], from: '', myStatus: '' };
+      const events = [
+        { ...base, id: 'mine', title: 'Pranzo', start: day('02', 12), end: day('02', 13), guests: [{ email: 'marco@example.com', name: '', status: 'accepted' }, { email: 'nuovo@example.com', name: '', status: 'needsAction' }] },
+        { ...base, id: 'ask', title: 'Festa', start: day('03', 20), end: day('03', 22), from: 'laura@example.com', myStatus: 'needsAction' },
+        { ...base, id: 'no', title: 'Riunione', start: day('04', '09'), end: day('04', 10), from: 'x@example.com', myStatus: 'declined' },
+      ];
+      await p2.evaluate((ev) => window.__fake.push({ events: ev }), events);
+      eq(await p2.locator('.e.to-answer, .e.refused').allTextContents(), ['Festa', 'Riunione'], `${at}: marked`);
+      await p2.locator('#upcoming-toggle').click();
+      eq(await p2.locator('.row').count(), 2, `${at}: a refused one does not come next`);
+      await p2.screenshot({ path: path.join(OUT, `inviti-${width}.png`) });
+      await p2.locator('.row', { hasText: 'Festa' }).click();
+      ok((await p2.locator('.answer p').textContent()).startsWith('Laura ti ha invitato'), `${at}: who`);
+      await p2.screenshot({ path: path.join(OUT, `invito-${width}.png`) });
+      await p2.getByRole('button', { name: S.invites.answers.accepted, exact: true }).click();
+      await p2.waitForSelector('#overlay', { state: 'hidden' });
+      eq(await p2.evaluate(() => window.__fake.callsOf('respond').map(({ args }) => [args[0].id, args[1]])), [['ask', 'accepted']], `${at}: yes`);
+      await p2.evaluate(() => { document.querySelector('.row') || document.querySelector('#upcoming-toggle').click(); });
+      await p2.locator('.row', { hasText: 'Pranzo' }).click();
+      eq(await p2.locator('.guests-said').textContent(), 'Invitati: Marco (viene), nuovo@example.com (non ha ancora risposto)', `${at}: guests`);
+      await p2.locator('#d-edit').click();
+      const boxes = p2.locator('.guest input');
+      eq(await boxes.evaluateAll((l) => l.map((b) => [b.value, b.checked])), [['marco@example.com', true], ['laura@example.com', false], ['nuovo@example.com', true]], `${at}: who is in`);
+      await boxes.nth(1).check();
+      await boxes.nth(2).uncheck();
+      await p2.locator('#f-guests').fill('zia@example.com, sbagliato');
+      await p2.locator('#f-guests').scrollIntoViewIfNeeded();
+      await p2.screenshot({ path: path.join(OUT, `invita-${width}.png`) });
+      await p2.locator('#f-save').click();
+      eq(await p2.locator('.event-form .err').textContent(), S.errEmail, `${at}: wrong address`);
+      await p2.locator('#f-guests').fill('zia@example.com');
+      await p2.locator('#f-save').click();
+      await p2.waitForSelector('#overlay', { state: 'hidden' });
+      eq((await p2.evaluate(() => window.__fake.callsOf('update').at(-1).args[1].guests)).sort(), ['laura@example.com', 'marco@example.com', 'zia@example.com'], `${at}: saved`);
+      await ctx2.close();
+    }
+  });
+
   separate('written sticky note: saved while typing, colour, folded, thrown away only after asking', async () => {
     const calls = (p2, name) => p2.evaluate((n) => window.__fake.callsOf(n).map((c) => c.args), name);
     const { ctx2, p2, setLook } = await widget(230, 230, null, {}, 'note.html', '#text', { key: 'k', text: '', synced: false, folded: false, color: 'green' });
@@ -1255,7 +1381,7 @@ try {
     eq((await calls(p2, 'removeNote')).length, 1, 'thrown away');
     eq((await calls(p2, 'setEditing')).slice(0, 2).map(([x]) => x), [true, false], 'an update waits while writing');
     await p2.keyboard.press('Escape');
-    await p2.setViewportSize({ width: 170, height: 130 });
+    await p2.setViewportSize({ width: 190, height: 130 });
     const box = await text.boundingBox();
     ok(box.height >= 30 && box.y + box.height <= 130, `smallest ${JSON.stringify(box)}`);
     await ctx2.close();
