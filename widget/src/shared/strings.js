@@ -90,6 +90,7 @@ const S = {
     all: 'Vedi tutte le cose da fare',
     show: 'Mostra le cose da fare',
     detach: 'Stacca dal calendario',
+    size: 'Trascina per cambiare la misura; doppio clic per tornare a quella solita',
     signedOut: 'Per vedere la lista, accedi a Google dal calendario.',
     attach: 'Riattacca al calendario',
     hide: 'Nascondi le cose da fare',

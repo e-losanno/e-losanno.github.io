@@ -31,46 +31,78 @@ const WIDE = 246; // beside the calendar
 const HIGH = 190; // above or below it
 const HIGH_WITH_TASKS = 290;
 const DAYS_END = 262; // in the small layout nothing is drawn below this
+/** How small and how large the user can make the note with the to-do list. */
+const NOTE_LIMITS = Object.freeze({ wide: [180, 900], high: [44, 1200], tall: [90, 1600] });
 const OPPOSITE = Object.freeze({ left: 'right', right: 'left', top: 'bottom', bottom: 'top' });
 
-/**
- * Where the list opens, outside the calendar: on the chosen side, or on the
- * opposite one when the screen ends there.
- * @param {boolean} [tasks] the to-do list comes after the events
- * @returns {{side: string, size: number}|null} null: inside the window
- */
-export function roomFor(bounds, side, area, tasks = false) {
-  if (side === 'bottom' && !tasks && !isLow(bounds)) return null; // the window has room for it
-  const free = {
+const beside = (side) => side === 'left' || side === 'right';
+/** Below the small layout, the empty end of the window is room too. */
+const emptyBelow = (bounds, side) => (side === 'bottom' && isSmall(bounds) ? Math.max(0, bounds.height - DAYS_END) : 0);
+
+function freeAround(bounds, area) {
+  return {
     left: bounds.x - area.x,
     right: area.x + area.width - bounds.x - bounds.width,
     top: bounds.y - area.y,
     bottom: area.y + area.height - bounds.y - bounds.height,
   };
+}
+
+/** The size chosen for the note, as saved: width of the room beside the calendar, height of the one above or below it, height of the note beside it. */
+function toNoteSize(saved) {
+  return Object.fromEntries(Object.entries(NOTE_LIMITS)
+    .filter(([k]) => Number.isFinite(saved?.[k]))
+    .map(([k, [min, max]]) => [k, Math.round(Math.max(min, Math.min(saved[k], max)))]));
+}
+
+/** What to save when the note gets this size on that side. @param {{size?: number, tall?: number}} wanted what changes */
+export function noteSizeAfter(saved, bounds, side, { size, tall }) {
+  const changed = beside(side) ? { wide: size, tall } : { high: size + emptyBelow(bounds, side) };
+  return { ...toNoteSize(saved), ...toNoteSize(changed) };
+}
+
+/** The largest room for the note on that side. */
+export function longestRoom(bounds, side, area) {
+  return Math.min(freeAround(bounds, area)[side], NOTE_LIMITS[beside(side) ? 'wide' : 'high'][1]);
+}
+
+/**
+ * Where the list opens, outside the calendar: on the chosen side, or on the
+ * opposite one when the screen ends there.
+ * @param {boolean} [tasks] the to-do list comes after the events
+ * @param {object} [saved] the size chosen for the note, when it is alone there
+ * @returns {{side: string, size: number, tall?: number, full?: boolean}|null} null: inside the window;
+ *   tall: height chosen for a note beside the calendar; full: it takes all the room, above or below
+ */
+export function roomFor(bounds, side, area, tasks = false, saved = null) {
+  if (side === 'bottom' && !tasks && !isLow(bounds)) return null; // the window has room for it
+  const free = freeAround(bounds, area);
+  const chosen = toNoteSize(saved);
   const wanted = (s) => {
-    if (s === 'left' || s === 'right') return WIDE;
+    if (beside(s)) return chosen.wide ?? WIDE;
     if (!tasks) return HIGH;
-    // Below the small layout, the empty end of the window counts too.
-    const empty = s === 'bottom' && isSmall(bounds) ? Math.max(0, bounds.height - DAYS_END) : 0;
-    return Math.max(HIGH / 2, HIGH_WITH_TASKS - empty);
+    return chosen.high ? Math.max(NOTE_LIMITS.high[0], chosen.high - emptyBelow(bounds, s)) : Math.max(HIGH / 2, HIGH_WITH_TASKS - emptyBelow(bounds, s));
   };
-  const enough = (s) => Math.min(wanted(s), s === 'left' || s === 'right' ? WIDE : HIGH);
+  const enough = (s) => Math.min(wanted(s), beside(s) ? WIDE : HIGH);
   const found = [side, OPPOSITE[side]].find((s) => free[s] >= enough(s));
-  return found ? { side: found, size: Math.min(wanted(found), free[found]) } : null;
+  if (!found) return null;
+  const room = { side: found, size: Math.min(wanted(found), free[found]) };
+  if (beside(found)) return chosen.tall ? { ...room, tall: chosen.tall } : room;
+  return chosen.high ? { ...room, full: true } : room;
 }
 
 /**
  * Where the events and the to-do list open: together, or each on its own side.
- * @param {{side: string, tasksSide: string, arrow: string}} look
+ * @param {{side: string, tasksSide: string, arrow: string, noteSize?: object}} look
  * @param {boolean} tasks whether the to-do list is on
  * @returns {{events: {side: string, size: number}|null, tasks: {side: string, size: number}|null}}
  *   the same side for both: one list; null: inside the window
  */
-export function planRooms(bounds, { side, tasksSide, arrow }, area, tasks) {
+export function planRooms(bounds, { side, tasksSide, arrow, noteSize }, area, tasks) {
   if (!tasks || tasksSide === 'free') return { events: roomFor(bounds, side, area), tasks: null };
   const own = tasksSide === 'same' ? side : tasksSide;
-  if (arrow === 'tasks') return { events: null, tasks: roomFor(bounds, own, area, true) };
-  const todo = own === side ? null : roomFor(bounds, own, area, true);
+  if (arrow === 'tasks') return { events: null, tasks: roomFor(bounds, own, area, true, noteSize) };
+  const todo = own === side ? null : roomFor(bounds, own, area, true, noteSize);
   if (todo) {
     const events = roomFor(bounds, side, area);
     const taken = events ? events.side : side === 'bottom' && 'bottom';

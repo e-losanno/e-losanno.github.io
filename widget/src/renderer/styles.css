@@ -280,15 +280,15 @@ button:disabled { cursor: default; opacity: .45; }
 .toggle.edge { position: absolute; top: anchor(--days top, 0px); width: 16px; height: anchor-size(--days height, 100%); }
 .toggle.edge[data-side=left] { left: calc(1px - var(--edge)); }
 .toggle.edge[data-side=right] { right: calc(1px - var(--edge)); }
-.body:has(> .overlay:not([hidden])) .toggle.edge { opacity: .4; pointer-events: none; } /* behind the card */
-.wid.gated .toggle.edge { visibility: hidden; }
+.wid:has(.overlay:not([hidden])) :is(.toggle.edge, .above) { opacity: .4; pointer-events: none; } /* behind the card */
+.wid.gated :is(.toggle.edge, .above) { visibility: hidden; }
 
-/* Two arrows under the days: the one of the to-do list is a slip of its note. */
-.arrows { display: flex; gap: 6px; }
+/* A list above has it on the top edge. */
+.wid:not(.edge-top) .above { display: none; }
+.wid.edge-top { padding-top: 2px; }
+.above { flex: none; margin-bottom: 1px; }
+
 .toggle:hover { color: var(--ink); background: var(--chip); }
-.toggle.slip { flex: none; width: 34px; background: var(--paper, var(--chip)); color: var(--ink); }
-:root:not([data-note=none]) .toggle.slip { color: #26241c; }
-.toggle.slip:hover { filter: brightness(.94); }
 
 :is(.list, .out) .empty { color: var(--mute); font-size: 13px; line-height: 18px; }
 
@@ -535,6 +535,35 @@ button.tasks-title:hover { text-decoration: underline; }
 .out[data-at=top] { bottom: calc(100% - var(--top)); max-height: calc(var(--top) - 6px); }
 .out[data-at=bottom] { top: calc(var(--top) + var(--cal-h) - var(--blank) + 8px); max-height: calc(var(--bottom) + var(--blank) - 2px); }
 
+/* The note with the size chosen for it. Beside the calendar it holds on to it while the window changes. */
+.out.sized { align-content: stretch; grid-template-rows: minmax(0, 1fr); }
+.out.sized .paper { align-content: start; min-height: max-content; } /* its bottom edge counts too: see fit */
+.out.sized[data-at=top]:not(.sizing) { height: calc(var(--top) - 6px); }
+.out.sized[data-at=bottom]:not(.sizing) { height: calc(var(--bottom) + var(--blank) - 2px); }
+.out.sizing { user-select: none; }
+.out.sizing[data-at=left] { left: auto; right: calc(var(--right) + var(--cal-w) + 12px); }
+.out.sizing[data-at=right] { right: auto; left: calc(var(--left) + var(--cal-w) + 12px); }
+.out.sizing[data-at=top] { bottom: calc(var(--bottom) + var(--cal-h) + 12px); }
+
+.out > .grip { position: absolute; z-index: 2; grid-column: auto; touch-action: none; }
+.grip.side { inset: 0; }
+[data-at=left] > .grip.side { right: auto; width: 8px; cursor: ew-resize; }
+[data-at=right] > .grip.side { left: auto; width: 8px; cursor: ew-resize; }
+[data-at=top] > .grip.side { bottom: auto; height: 8px; cursor: ns-resize; }
+[data-at=bottom] > .grip.side { top: auto; height: 8px; cursor: ns-resize; }
+.grip.end { inset: auto 0 0; height: 8px; cursor: ns-resize; }
+.grip.corner { bottom: 0; width: 20px; height: 20px; }
+[data-at=left] > .grip.corner { left: 0; cursor: nesw-resize; }
+[data-at=right] > .grip.corner { right: 0; cursor: nwse-resize; }
+/* With the mouse on the note, a mark where it can be taken. */
+.grip.corner::after, :is([data-at=top], [data-at=bottom]) > .grip.side::after { content: ""; position: absolute; opacity: 0; transition: opacity .15s; }
+.out:is(:hover, .sizing) > .grip::after { opacity: .55; }
+.grip.corner::after { bottom: 4px; width: 10px; height: 10px; background: repeating-linear-gradient(var(--lines), currentColor 0 1.5px, transparent 1.5px 4px); }
+[data-at=left] > .grip.corner::after { --lines: 45deg; left: 4px; clip-path: polygon(0 0, 100% 100%, 0 100%); }
+[data-at=right] > .grip.corner::after { --lines: -45deg; right: 4px; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+:is([data-at=top], [data-at=bottom]) > .grip.side::after { left: 50%; top: 3px; width: 34px; height: 3px; margin-left: -17px; border-radius: 2px; background: currentColor; }
+:root:not([data-note=none]) #todo > .grip { color: #26241c; }
+
 /* --- status line --- */
 .status {
   display: flex;
@@ -759,6 +788,7 @@ button.tasks-title:hover { text-decoration: underline; }
    Sizes in shared/look.js. --- */
 :where(.small) {
   .wid { padding: 8px 10px; }
+  .wid.edge-top { padding-top: 2px; }
   .whead { margin-bottom: 4px; }
   .whead h1 { font-size: 15px; }
   .nav button { height: 24px; min-width: 24px; }
@@ -815,8 +845,6 @@ button.tasks-title:hover { text-decoration: underline; }
   /* With a message, the arrow sits at the end of its line. */
   .list:not(.bare) ~ .status:not(.plain) { padding-right: 32px; }
   .body:has(> .status:not(.plain)) > .list:not(.open, .bare) { order: 1; align-self: flex-end; width: 28px; margin-top: -16px; }
-  .body:has(.slip:not([hidden])) > .status:not(.plain) { padding-right: 72px; }
-  .body:has(> .status:not(.plain)) > .list:not(.open):has(.slip:not([hidden])) { width: 68px; }
 }
 
 /* --- Christmas theme (menu: Tema > Natale): still pictures, nothing moves,
@@ -827,6 +855,7 @@ button.tasks-title:hover { text-decoration: underline; }
 }
 
 [data-theme=christmas] .wid { padding-top: 20px; }
+[data-theme=christmas] .wid.edge-top { padding-top: 15px; }
 
 [data-theme=christmas][data-bg=clear] :is(.wid, .out) { --today: #ffd479; --snow: rgba(255, 255, 255, .42); }
 
@@ -842,7 +871,7 @@ button.tasks-title:hover { text-decoration: underline; }
 /* It snows on the calendar and on the open list, not on the empty desktop below (see app.js). */
 [data-theme=christmas] :is(.wid, .out)::before { height: var(--snow-height, 100%); background: var(--snow); mask: url("snow.svg") 0 0 / 160px 160px; }
 [data-theme=christmas] .wid::after { height: 16px; background: url("garland.svg") 0 0 / 96px 16px repeat-x; }
-[data-theme=christmas] .whead, [data-theme=christmas] .body { z-index: 1; position: relative; }
+[data-theme=christmas] :is(.above, .whead, .body) { z-index: 1; position: relative; }
 [data-theme=christmas] .nav .add, [data-theme=christmas] .btn.ok { background: #b3261e; }
 
 [data-theme=christmas] .c[data-date$="-12-25"] { position: relative; }

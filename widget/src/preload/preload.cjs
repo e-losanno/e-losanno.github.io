@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('calendarApi', {
   planList: () => ipcRenderer.invoke('planList'),
   openList: (side) => ipcRenderer.invoke('openList', side),
   closeList: (side) => ipcRenderer.invoke('closeList', side),
+  stretchNote: () => ipcRenderer.invoke('stretchNote'),
+  sizeNote: (wanted) => ipcRenderer.invoke('sizeNote', wanted),
   onCloseList: (cb) => {
     if (typeof cb !== 'function') return;
     ipcRenderer.on('closeList', () => cb());

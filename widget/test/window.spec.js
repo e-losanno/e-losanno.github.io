@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from 'playwright';
 import S from '../src/shared/strings.js';
+import { systemMouse } from './mouse.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'out');
@@ -166,6 +167,79 @@ try {
       if (!sameBounds(await bounds(), middle)) problem(`events ${events}, tasks ${tasks}, closed: ${JSON.stringify(await bounds())}`);
     }
   }
+
+  // The note as large as it is dragged: the calendar stays where it is, and the size is kept.
+  const real = process.platform === 'win32' ? await systemMouse() : null;
+  const mouseTo = async (x, y) => {
+    if (real) {
+      const p = await app.evaluate(({ screen }, to) => screen.dipToScreenPoint(to), { x: Math.round(x), y: Math.round(y) });
+      await real.move(p.x, p.y);
+    } else {
+      const now = await bounds(); // the mouse stays on the screen, the window moves
+      await page.mouse.move(x - now.x, y - now.y);
+    }
+  };
+  const drag = async (grip, dx, dy) => {
+    const rest = await app.evaluate(({ screen }) => screen.getCursorScreenPoint());
+    const g = await page.locator(`#todo > .grip.${grip}`).boundingBox();
+    const w = await bounds();
+    const from = { x: w.x + g.x + g.width / 2, y: w.y + g.y + g.height / 2 };
+    await mouseTo(from.x, from.y);
+    await page.waitForTimeout(60);
+    await (real ?? page.mouse).down();
+    for (const k of [0.2, 0.5, 0.8, 1]) { await mouseTo(from.x + dx * k, from.y + dy * k); await page.waitForTimeout(120); }
+    const during = await calendarOnScreen();
+    await (real ?? page.mouse).up();
+    await settle();
+    if (real) await mouseTo(rest.x, rest.y);
+    return during;
+  };
+  const noteBox = async () => { const r = await page.locator('#todo').boundingBox(); return { width: r.width, height: r.height }; };
+  for (const [tasks, grip, by] of [['left', 'corner', [30, 60]], ['right', 'side', [40, 0]], ['top', 'side', [0, -30]], ['bottom', 'side', [0, 30]]]) {
+    await pick(S.tray.side, S.tray.sides[tasks === 'bottom' ? 'right' : 'bottom']);
+    await pick(S.tray.tasksSide, S.tray.tasksSides[tasks]);
+    const place = { ...middle, y: tasks === 'top' ? area.y + area.height - middle.height : tasks === 'bottom' ? area.y : middle.y };
+    await moveTo(place);
+    await settle();
+    const before = await calendarOnScreen();
+    await page.locator('#todo-toggle').click();
+    await settle();
+    const was = await noteBox();
+    // Above and below the note is as high as its rows until a size is chosen.
+    const during = await drag(grip, ...by);
+    const now = await noteBox();
+    const wanted = { width: was.width + (tasks === 'left' ? -by[0] : by[0]), height: was.height + (tasks === 'top' ? -by[1] : by[1]) };
+    const at = `note ${tasks}, ${grip}`;
+    console.log(`  ${at}: ${JSON.stringify(was)} then ${JSON.stringify(now)}`);
+    if (!near(now.width, wanted.width, 3) || !near(now.height, wanted.height, 3)) problem(`${at}: ${JSON.stringify(now)}, expected ${JSON.stringify(wanted)}`);
+    if (!sameBounds(during, before) || !sameBounds(await calendarOnScreen(), before)) problem(`${at}: the calendar moved from ${JSON.stringify(before)} to ${JSON.stringify([during, await calendarOnScreen()])}`);
+    await page.locator('#todo-toggle').click();
+    await settle();
+    if (!sameBounds(await bounds(), place)) problem(`${at}, closed: ${JSON.stringify(await bounds())}`);
+    await page.locator('#todo-toggle').click();
+    await settle();
+    const again = await noteBox();
+    if (!near(again.width, now.width) || !near(again.height, now.height)) problem(`${at}, opened again: ${JSON.stringify(again)}`);
+    if (!sameBounds(await calendarOnScreen(), before)) problem(`${at}, opened again: the calendar moved`);
+    await page.locator('#todo-toggle').click();
+    await settle();
+  }
+  real?.close();
+  // With a double click on its edge, the usual size.
+  await pick(S.tray.side, S.tray.sides.bottom);
+  await pick(S.tray.tasksSide, S.tray.tasksSides.left);
+  await moveTo(middle);
+  await settle();
+  await page.locator('#todo-toggle').click();
+  await settle();
+  const chosen = await noteBox();
+  await page.locator('#todo > .grip.side').dblclick();
+  await settle();
+  const usual = await noteBox();
+  if (near(chosen.width, 240, 5) || !near(usual.width, 240, 3) || !near(usual.height, 108, 12)) problem(`double click: ${JSON.stringify([chosen, usual])}`);
+  await page.locator('#todo-toggle').click();
+  await settle();
+  if (!sameBounds(await bounds(), middle)) problem(`after the double click: ${JSON.stringify(await bounds())}`);
 
   // Detached from the calendar: a window of its own, on the same spot, that stays where it is put.
   const list = { items: [1, 2, 3].map((i) => ({ id: `t${i}`, listId: 'L', title: `Cosa ${i}`, due: '', note: '' })), error: '' };

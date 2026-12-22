@@ -12,7 +12,7 @@ import { createController } from './app-controller.js';
 import { createUpdater } from './updater.js';
 import { createReminders, REMINDER_MODES, toReminderMode } from './reminders.js';
 import { createInvites } from './invites.js';
-import { SIZES, MIN_SIZE, resizeAnchored, planRooms, withRoom, placeBeside, lineUp } from './placement.js';
+import { SIZES, MIN_SIZE, resizeAnchored, planRooms, withRoom, placeBeside, lineUp, longestRoom, noteSizeAfter } from './placement.js';
 import { PostitWindows } from './postits.js';
 import { Placed } from './placed.js';
 import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook } from '../shared/look.js';
@@ -261,7 +261,7 @@ function run() {
 
   function planList() {
     const b = calendarBounds();
-    planned = planRooms(b, look, screen.getDisplayMatching(b).workArea, !!controller.getState().tasks);
+    planned = planRooms(b, { ...look, noteSize: store.getSettings().noteSize }, screen.getDisplayMatching(b).workArea, !!controller.getState().tasks);
     return planned;
   }
 
@@ -270,6 +270,30 @@ function run() {
     const room = [planned?.events, planned?.tasks].find((r) => r && r.side === side);
     if (!room || popped?.rooms.some((r) => r.side === side)) return;
     popRooms([...(popped?.rooms ?? []), room]);
+  }
+
+  const noteRoom = () => planned?.tasks && popped?.rooms.find((r) => r.side === planned.tasks.side);
+  const changeRoom = (room) => popRooms(popped.rooms.map((r) => (r.side === room.side ? room : r)));
+
+  /** While the note changes size the window has all the room it may need, so that only the page moves. */
+  function stretchNote() {
+    const room = noteRoom();
+    if (!room) return null;
+    const b = calendarBounds();
+    const longest = { ...room, size: Math.max(room.size, longestRoom(b, room.side, screen.getDisplayMatching(b).workArea)) };
+    changeRoom(longest);
+    return longest;
+  }
+
+  /** @param {{size?: number, tall?: number}|null} wanted what changes; null: the usual size */
+  function sizeNote(wanted) {
+    const room = noteRoom();
+    if (!room) return null;
+    store.setSettings({ noteSize: wanted ? noteSizeAfter(store.getSettings().noteSize, calendarBounds(), room.side, wanted) : null });
+    const { tasks } = planList();
+    if (tasks?.side !== room.side) return room;
+    changeRoom(tasks);
+    return tasks;
   }
 
   /** @param {string} [side] all of them without it */
@@ -336,6 +360,8 @@ function run() {
     handle('planList', planList);
     handle('openList', openList);
     handle('closeList', closeList);
+    handle('stretchNote', stretchNote);
+    handle('sizeNote', sizeNote);
     ipcMain.handle('setEditing', answer(() => true, (_p, sender, [value]) => setEditing(sender, value === true)));
     handle('setMonth', (year, month0) => controller.setMonth(year, month0));
     handle('chooseCredentials', chooseCredentials);

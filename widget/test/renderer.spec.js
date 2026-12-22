@@ -86,6 +86,15 @@ function installFake(strings) {
     push(patch) { state = { ...state, ...patch }; if (listener) listener(structuredClone(state)); },
     look(patch) { look = { ...look, ...patch }; if (lookListener) lookListener(look); },
     notice(t) { if (noticeListener) noticeListener(t); },
+    async changeRoom(to) {
+      const before = window.__fake.plan.tasks;
+      window.__fake.usual ||= before;
+      const room = { ...(to === window.__fake.usual ? {} : before), ...to };
+      window.__fake.plan = { ...window.__fake.plan, tasks: room };
+      await window.__resize({ side: room.side, size: room.size - before.size }, 1);
+      if (window.__fake.lateBy) await new Promise((r) => setTimeout(r, window.__fake.lateBy));
+      return room;
+    },
     callsOf(name) { return calls.filter((c) => c.name === name); },
   };
   const planned = (side) => [window.__fake.room, window.__fake.plan?.events, window.__fake.plan?.tasks].find((r) => r?.side === side);
@@ -101,6 +110,13 @@ function installFake(strings) {
       const { opened, stuck } = window.__fake;
       const open = (s) => s !== stuck && opened.lastIndexOf(s) > opened.lastIndexOf(`-${s}`);
       for (const s of (side ? [side] : ['left', 'right', 'top', 'bottom']).filter(open)) { opened.push(`-${s}`); await window.__resize?.(planned(s), -1); }
+    },
+    stretchNote: async () => window.__fake.changeRoom({ size: window.__fake.longest }),
+    sizeNote: async (wanted) => {
+      calls.push({ name: 'sizeNote', args: [wanted] });
+      const { side } = window.__fake.plan.tasks;
+      window.__fake.chosen = wanted?.size ?? (wanted ? window.__fake.chosen : undefined);
+      return window.__fake.changeRoom(!wanted ? window.__fake.usual : { size: window.__fake.chosen ?? window.__fake.usual.size, ...wanted, ...(side === 'top' || side === 'bottom' ? { full: true } : {}) });
     },
     onCloseList: (cb) => { window.__fake.closeList = cb; },
     setEditing: async (v) => { calls.push({ name: 'setEditing', args: [v] }); },
@@ -141,7 +157,10 @@ function installFake(strings) {
 // --- tiny test runner ---
 const failures = [];
 let passed = 0;
+/** node test/renderer.spec.js [text]: only the checks with that text in their name. */
+const only = process.argv[2] || '';
 async function check(name, fn) {
+  if (!name.includes(only)) return;
   try {
     await fn();
     passed++;
@@ -1090,9 +1109,10 @@ try {
     }
   });
 
-  separate('a list on the left or on the right has its arrow on that edge, like the one below', async () => {
+  separate('every list has its arrow on its own edge, all alike', async () => {
     const room = (side) => ({ side, size: side === 'left' || side === 'right' ? 246 : 190 });
-    const cases = [[260, 380, 'bottom', 'left', 'none'], [460, 600, 'bottom', 'left', 'none'], [240, 260, 'bottom', 'left', 'christmas'], [460, 380, 'bottom', 'right', 'none'], [240, 260, 'left', 'right', 'none'], [260, 380, 'left', 'bottom', 'none'], [380, 480, 'left', 'same', 'christmas']];
+    const cases = [[260, 380, 'bottom', 'left', 'none'], [460, 600, 'bottom', 'left', 'none'], [240, 260, 'bottom', 'left', 'christmas'], [460, 380, 'bottom', 'right', 'none'], [240, 260, 'left', 'right', 'none'], [260, 380, 'left', 'bottom', 'none'], [380, 480, 'left', 'same', 'christmas'],
+      [260, 380, 'top', 'left', 'none'], [460, 600, 'left', 'top', 'none'], [240, 260, 'top', 'bottom', 'christmas'], [460, 380, 'bottom', 'top', 'christmas'], [240, 260, 'top', 'right', 'none'], [380, 480, 'top', 'same', 'none']];
     await Promise.all(cases.map(async ([width, height, events, tasks, theme]) => {
       const at = `${width}x${height} ${events}+${tasks} ${theme}`;
       const own = tasks === 'same' ? events : tasks;
@@ -1106,7 +1126,7 @@ try {
           const c = box(n);
           return { side: n.dataset.side, ...c, look: [s.color, s.backgroundColor, getComputedStyle(n, '::before').width], onTop: document.elementFromPoint((c.left + c.right) / 2, (c.top + c.bottom) / 2) === n };
         });
-        return { wid: box(document.querySelector('.wid')), days: box(document.querySelector('.grid')), arrows, header: nav.left - title.right, status: box(document.querySelector('#status')) };
+        return { wid: box(document.querySelector('.wid')), days: box(document.querySelector('.grid')), last: box(document.querySelector('.grid .c:last-child')), title, arrows, header: nav.left - title.right, status: box(document.querySelector('#status')) };
       });
       const check2 = (r, what) => {
         const info = `${what}, ${at}: ${JSON.stringify(r)}`;
@@ -1114,15 +1134,17 @@ try {
           ok(a.onTop && a.left >= r.wid.left && a.right <= r.wid.right && a.bottom <= r.wid.bottom, `cannot be clicked, ${info}`);
           if (a.side === 'left') ok(a.right <= r.days.left && a.left - r.wid.left <= 4, `not on the left edge, ${info}`);
           else if (a.side === 'right') ok(a.left >= r.days.right && r.wid.right - a.right <= 4, `not on the right edge, ${info}`);
+          else if (a.side === 'top') ok(a.bottom <= r.title.top + 1 && a.top - r.wid.top <= (theme === 'christmas' ? 18 : 4) && a.right - a.left > 100, `not on the top edge, ${info}`);
           else ok(a.top >= r.days.bottom - 0.5 && a.right - a.left >= (what === 'with a message' ? 28 : 100), `not under the days, ${info}`);
-          if (a.side !== 'bottom') ok(Math.abs(a.top - r.days.top) <= 1 && Math.abs(a.bottom - r.days.bottom) <= 1, `not as tall as the days, ${info}`);
+          if (a.side === 'left' || a.side === 'right') ok(Math.abs(a.top - r.days.top) <= 1 && Math.abs(a.bottom - r.days.bottom) <= 1, `not as tall as the days, ${info}`);
           eq(a.look, r.arrows[0].look, `another look, ${info}`);
         }
         ok(r.header >= 0, `header, ${info}`);
+        ok(r.last.bottom <= r.wid.bottom - 4 && r.last.bottom <= r.days.bottom + 0.5, `days cut, ${info}`);
       };
       await p2.mouse.move(1, 1);
       const closed = await see();
-      eq(closed.arrows.map((a) => a.side), tasks === 'same' ? [events] : [events, tasks], `one for each list, ${at}`);
+      eq(closed.arrows.map((a) => a.side).sort(), tasks === 'same' ? [events] : [events, tasks].sort(), `one for each list, ${at}`);
       check2(closed, 'closed');
       await p2.screenshot({ path: path.join(OUT, `bordo-${width}-${events}-${tasks}.png`) });
       const toggles = p2.locator('.toggle:not([hidden])');
@@ -1143,6 +1165,122 @@ try {
       await p2.evaluate(() => window.__fake.push({ status: 'ok', tasks: null }));
       eq((await see()).arrows.map((a) => a.side), [events], `to-do list off, ${at}`);
       check2(await see(), 'to-do list off');
+      await ctx2.close();
+    }));
+  });
+
+  separate('no room above: the list opens below and the calendar stays whole', async () => {
+    for (const [width, height] of [[240, 260], [460, 380], [460, 600]]) {
+      const { ctx2, p2 } = await widget(width, height, { events: { side: 'bottom', size: 190 }, tasks: null }, { side: 'top' });
+      const calendar = () => p2.evaluate(() => ['.wid', '.grid'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().height)));
+      const before = await calendar();
+      await p2.locator('#upcoming-toggle').click();
+      await p2.waitForSelector('#out .row');
+      const [wid, days] = await calendar();
+      const r = await p2.evaluate(() => [document.querySelector('#out').getBoundingClientRect().top, document.querySelector('.grid').getBoundingClientRect().bottom]);
+      ok(days === before[1] && wid <= before[0] && r[0] >= r[1], `${width}x${height}: ${JSON.stringify([before, wid, days, r])}`);
+      await ctx2.close();
+    }
+  });
+
+  separate('the note beside the calendar: as large as it is dragged, and back', async () => {
+    const sides = [['left', 260, 380, 246, 330], ['right', 460, 600, 246, 500], ['top', 380, 480, 290, 420], ['bottom', 260, 380, 172, 420]];
+    await Promise.all(sides.flatMap((c) => ['none', 'christmas'].map((theme) => [...c, theme])).map(async ([side, width, height, size, longest, theme]) => {
+      const beside = side === 'left' || side === 'right';
+      const at = `${side} ${width}x${height} ${theme}`;
+      const { ctx2, p2, push } = await widget(width, height, { events: null, tasks: { side, size } }, { side: side === 'bottom' ? 'right' : 'bottom', tasksSide: side, theme });
+      await p2.evaluate((x) => { window.__fake.longest = x; }, longest);
+      await push({ items: [...TODO, ...TODO.map((t) => ({ ...t, id: `n${t.id}` })), ...TODO.map((t) => ({ ...t, id: `o${t.id}` }))], error: '' });
+      const see = () => p2.evaluate(() => {
+        const box = (n) => { const { left, top, right, bottom } = n.getBoundingClientRect(); return { left, top, right, bottom, width: right - left, height: bottom - top }; };
+        const last = [...document.querySelectorAll('#todo .task')].at(-1);
+        return { note: box(document.querySelector('#todo')), last: last && box(last), wid: box(document.querySelector('#widget')), n: document.querySelectorAll('#todo .task').length, view: { width: innerWidth, height: innerHeight } };
+      });
+      const closed = await see();
+      await p2.locator('#todo-toggle').click();
+      await p2.waitForSelector('#todo .task');
+      const before = await see();
+      const picture = (name) => p2.screenshot({ path: path.join(OUT, `misura-${side}-${theme}-${name}.png`) });
+      const whole = (r, when) => {
+        ok(r.last.bottom <= r.note.bottom - 4 && r.note.top >= 5.5 && r.note.left >= 5.5 && r.note.right <= r.view.width - 5.5 && r.note.bottom <= r.view.height - 5.5, `cut ${when}, ${at}: ${JSON.stringify(r)}`);
+        ok(Math.abs(r.wid.width - before.wid.width) < 1 && Math.abs(r.wid.height - before.wid.height) < 1, `the calendar changed ${when}, ${at}: ${JSON.stringify([before.wid, r.wid])}`);
+        const gap = { left: r.wid.left - r.note.right, right: r.note.left - r.wid.right, top: r.wid.top - r.note.bottom, bottom: r.note.top - r.wid.bottom }[side];
+        ok(gap >= 0 && gap <= 13, `far from the calendar ${when}, ${at}: ${gap}`);
+      };
+      whole(before, 'as always');
+      await p2.locator('#todo').hover();
+      await picture('solita');
+      const drag = async (grip, dx, dy, when) => {
+        const g = await p2.locator(`#todo > .grip.${grip}`).boundingBox();
+        const from = { x: g.x + g.width / 2, y: g.y + g.height / 2 };
+        await p2.mouse.move(from.x, from.y);
+        await p2.mouse.down();
+        for (const k of [0.3, 0.6, 1]) { await p2.mouse.move(from.x + dx * k, from.y + dy * k); await p2.waitForTimeout(60); }
+        await p2.waitForTimeout(150);
+        const during = await see();
+        if (when) whole(during, `while ${when}`);
+        await p2.mouse.up();
+        await p2.waitForFunction(() => !document.querySelector('.sizing'));
+        await p2.waitForTimeout(80);
+        const r = await see();
+        whole(r, when);
+        ok(Math.abs(r.note.width - during.note.width) < 1.5 && Math.abs(r.note.height - during.note.height) < 1.5, `jumps at the end of ${when}, ${at}: ${JSON.stringify([during.note, r.note])}`);
+        return r;
+      };
+      const out = { left: [-60, 0], right: [60, 0], top: [0, -60], bottom: [0, 60] }[side];
+      const along = beside ? 'width' : 'height';
+      const larger = await drag('side', ...out, 'larger');
+      ok(Math.abs(larger.note[along] - before.note[along] - 60) < 2, `not larger, ${at}: ${before.note[along]} then ${larger.note[along]}`);
+      if (!beside) ok(larger.n > before.n, `the same rows, ${at}: ${before.n} then ${larger.n}`);
+      await picture('grande');
+      const smaller = beside ? await drag('corner', -out[0] * 1.5, 150 - larger.note.height, 'smaller') : await drag('side', 0, -out[1] * 2, 'smaller');
+      ok(smaller.note[along] < before.note[along] - 20 && smaller.n < larger.n && smaller.n > 0, `not smaller, ${at}: ${JSON.stringify([larger, smaller])}`);
+      if (beside) ok(Math.abs(smaller.note.height - 150) < 2, `height, ${at}: ${smaller.note.height}`);
+      await picture('piccolo');
+      if (beside) {
+        const longer = await drag('end', 0, 40, 'longer');
+        ok(longer.note.height > smaller.note.height + 38, `not longer, ${at}`);
+        eq((await p2.evaluate(() => window.__fake.callsOf('sizeNote'))).at(-1).args, [{ tall: Math.round(longer.note.height) }], `only the height, ${at}`);
+      }
+      const far = await drag('side', out[0] * 20, out[1] * 20, null);
+      ok(Math.abs(far.view[along] - closed.view[along] - longest) <= 1, `past the end of the screen, ${at}: ${JSON.stringify(far)}`);
+
+      await p2.locator('#todo > .grip.side').dblclick();
+      await p2.waitForTimeout(300);
+      const usual = await see();
+      ok(['width', 'height'].every((k) => Math.abs(usual.note[k] - before.note[k]) < 1) && usual.n === before.n, `not the usual size, ${at}: ${JSON.stringify([before, usual])}`);
+      eq((await p2.evaluate(() => window.__fake.callsOf('sizeNote'))).at(-1).args, [null], `back, ${at}`);
+      await p2.locator('#todo-toggle').click();
+      await p2.waitForSelector('#todo', { state: 'hidden' });
+      await p2.waitForTimeout(100);
+      eq((await see()).view, closed.view, `closed, ${at}`);
+      await ctx2.close();
+    }));
+  });
+
+  separate('the window changes and its answer comes late, or never: the calendar keeps its size', async () => {
+    await Promise.all([1_500, 60_000].map(async (lateBy) => {
+      const { ctx2, p2, push } = await widget(460, 600, { events: null, tasks: { side: 'right', size: 246 } }, { tasksSide: 'right' });
+      p2.setDefaultTimeout(8000);
+      await p2.evaluate((x) => { window.__fake.longest = 400; window.__fake.lateBy = x; }, lateBy);
+      await push({ items: TODO, error: '' });
+      const calendar = () => p2.evaluate(() => document.querySelector('#widget').getBoundingClientRect().width);
+      const before = await calendar();
+      await p2.locator('#todo-toggle').click();
+      await p2.waitForSelector('#todo .task');
+      const g = await p2.locator('#todo > .grip.side').boundingBox();
+      await p2.mouse.move(g.x + 4, g.y + 200);
+      await p2.mouse.down();
+      await p2.mouse.move(g.x + 44, g.y + 200);
+      await p2.waitForSelector('.sizing');
+      eq(await calendar(), before, `while it changes, ${lateBy}`);
+      await p2.mouse.up();
+      await p2.waitForSelector('.sizing', { state: 'detached' });
+      eq(await calendar(), before, `changed, ${lateBy}`);
+      await p2.locator('#todo-toggle').click();
+      await p2.waitForSelector('#todo', { state: 'hidden' });
+      await p2.waitForTimeout(100);
+      eq([await calendar(), p2.viewportSize().width], [before, 460], `closed, ${lateBy}`);
       await ctx2.close();
     }));
   });

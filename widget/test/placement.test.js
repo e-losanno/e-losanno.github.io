@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, withRoom, withinReach, placeBeside, lineUp } from '../src/main/placement.js';
+import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, noteSizeAfter, longestRoom, withRoom, withinReach, placeBeside, lineUp } from '../src/main/placement.js';
 import S from '../src/shared/strings.js';
 
 const area = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -76,6 +76,29 @@ describe('room for the list', () => {
     const narrow = { x: 0, y: 0, width: 700, height: 1040 };
     const large = { x: 120, y: 0, width: 460, height: 600 };
     expect(planRooms(large, { side: 'bottom', tasksSide: 'left', arrow: 'all' }, narrow, true)).toMatchObject({ events: { side: 'bottom' }, tasks: { side: 'bottom' } });
+  });
+  test('the note as large as chosen, on each side', () => {
+    const plan = (bounds, tasksSide, noteSize, side = tasksSide === 'bottom' ? 'right' : 'bottom') => planRooms(bounds, { side, tasksSide, arrow: 'all', noteSize }, area, true).tasks;
+    const beside = noteSizeAfter(undefined, small, 'left', { size: 320 });
+    expect(plan(small, 'left', beside)).toEqual({ side: 'left', size: 320 });
+    expect(plan(small, 'right', beside)).toEqual({ side: 'right', size: 320 });
+    expect(plan(small, 'top', beside)).toEqual({ side: 'top', size: 290 }); // above, as always
+    const both = noteSizeAfter(noteSizeAfter(beside, small, 'left', { size: 200, tall: 150 }), small, 'top', { size: 400 });
+    expect(plan({ ...small, y: 450 }, 'top', both)).toEqual({ side: 'top', size: 400, full: true });
+    expect(plan(small, 'left', both)).toEqual({ side: 'left', size: 200, tall: 150 });
+    expect(noteSizeAfter(both, small, 'left', { size: 210 })).toEqual({ ...both, wide: 210 }); // only the width
+    expect(noteSizeAfter(both, small, 'left', { tall: 300 })).toEqual({ ...both, tall: 300 }); // only the height
+    expect(noteSizeAfter(both, small, 'left', { size: 'x' })).toEqual(both);
+    // Below the small layout the empty end of the window is part of it: the same size comes back.
+    for (const size of [44, 100, 300]) expect(plan(small, 'bottom', noteSizeAfter(null, small, 'bottom', { size }))).toEqual({ side: 'bottom', size, full: true });
+    // Less where the screen ends, and on the opposite side when there is no room at all.
+    expect(plan({ ...small, x: 260 }, 'left', { wide: 400 })).toEqual({ side: 'left', size: 260 });
+    expect(plan({ ...small, x: 100 }, 'left', { wide: 400 })).toEqual({ side: 'right', size: 400 });
+    expect(longestRoom({ ...small, x: 260 }, 'left', area)).toBe(260);
+    // With the events, and with a damaged file: the usual size.
+    expect(planRooms(small, { side: 'right', tasksSide: 'same', arrow: 'all', noteSize: { wide: 400 } }, area, true).tasks).toEqual({ side: 'right', size: 246 });
+    for (const bad of [null, 'x', { wide: 'a', high: NaN, tall: null }]) expect(plan(small, 'left', bad)).toEqual({ side: 'left', size: 246 });
+    expect(plan(small, 'left', { wide: 1 }).size).toBeGreaterThan(150);
   });
   test('the calendar stays where it is, and the window comes back', () => {
     for (const side of ['left', 'right', 'top', 'bottom']) {

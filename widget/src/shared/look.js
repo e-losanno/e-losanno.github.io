@@ -30,7 +30,7 @@ export function toLook(settings) {
 }
 
 /**
- * The arrows under the days: one for both lists when they open together, or one each.
+ * The arrows on the edges of the calendar: one for both lists when they open together, or one each.
  * @param {boolean} tasks whether the to-do list is on
  * @returns {{opens: ('events'|'tasks')[], side: string}[]}
  */

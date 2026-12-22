@@ -26,6 +26,7 @@ const TASK_ROWS = 4;
 const TASK_ROWS_ALONE = 7; // without the events
 const TASK_ROWS_OUT = 14; // as many of these as fit
 const WINDOW_MARGIN = 6; // around the calendar, see .wid
+const NOTE_MIN = { width: 174, height: 90 };
 const GATES = new Set(['setup', 'signin']);
 const DEFAULT_COLOR = '#0a5cff';
 
@@ -68,6 +69,8 @@ let cal = { width: window.innerWidth, height: window.innerHeight };
 let small = false;
 let low = false;
 let hideListTimer = null;
+/** The note while its size changes: its box, in pixels. @type {{width?: number, height: number}|null} */
+let sizing = null;
 /** @type {{email: string, name: string}[]} */
 let people = [];
 const readPeople = async () => { people = (await call(() => api.getPeople()))?.people || []; };
@@ -260,16 +263,14 @@ function fitCell(node) {
 const onEdge = ({ side }) => side === 'left' || side === 'right';
 
 /**
- * An arrow for a list on the left or on the right is on that edge of the calendar; the others are under the days.
+ * Every arrow is on the edge of the calendar where its list opens; the one of a list below is under the days.
  * @returns {boolean} whether the days have more or less room than before
  */
 function renderArrows() {
   const arrows = arrowsFor(look, !!state.tasks);
-  const below = arrows.filter((a) => !onEdge(a)).length;
   const before = $('widget').className + $('upcoming').className;
-  for (const s of ['left', 'right']) $('widget').classList.toggle(`edge-${s}`, arrows.some((a) => a.side === s));
-  $('upcoming').classList.toggle('bare', !below);
-  $('todo-toggle').classList.toggle('slip', below === 2);
+  for (const s of ['left', 'right', 'top']) $('widget').classList.toggle(`edge-${s}`, arrows.some((a) => a.side === s));
+  $('upcoming').classList.toggle('bare', !arrows.some((a) => a.side === 'bottom'));
   for (const [i, node] of [$('upcoming-toggle'), $('todo-toggle')].entries()) {
     const arrow = arrows[i];
     node.hidden = !arrow;
@@ -278,6 +279,8 @@ function renderArrows() {
     const [show, hide] = arrow.opens[0] === 'tasks' ? [S.tasks.show, S.tasks.hide] : [S.showUpcoming, S.hideUpcoming];
     node.dataset.side = arrow.side; // it points to where the list opens
     node.classList.toggle('edge', onEdge(arrow));
+    const home = $(arrow.side === 'top' ? 'above' : 'below');
+    if (node.parentElement !== home) home.append(node);
     node.setAttribute('aria-expanded', String(open));
     node.title = open ? hide : show;
     node.setAttribute('aria-label', node.title);
@@ -302,14 +305,116 @@ function renderUpcoming() {
     if (room) box.dataset.at = room.side;
   }
   list.classList.toggle('open', used.includes(list));
+  const alone = used.includes(todo);
+  sizeBox(todo, alone ? plan.tasks : null);
 
   const rows = events ? eventsSection(eventsBox) : [];
-  const taskRows = tasks ? tasksSection(tasksBox, tasksBox !== list ? TASK_ROWS_OUT : events ? TASK_ROWS : TASK_ROWS_ALONE) : [];
+  const taskRows = tasks ? tasksSection(tasksBox, alone && todo.classList.contains('sized') ? Math.ceil(window.innerHeight / 20) : tasksBox !== list ? TASK_ROWS_OUT : events ? TASK_ROWS : TASK_ROWS_ALONE) : [];
   if (tasksBox === eventsBox) fit(eventsBox, rows, taskRows);
   else {
     fit(eventsBox, rows, []);
     fit(tasksBox, [], taskRows);
   }
+  if (alone) todo.append(...grips(plan.tasks));
+}
+
+// --- the size of the note beside the calendar: dragged from its outer edges ---
+
+/** Its box: as large as its rows, or as chosen. */
+function sizeBox(box, room) {
+  box.classList.toggle('sized', !!room && !!(sizing || room.tall || room.full));
+  box.classList.toggle('sizing', !!room && !!sizing);
+  box.style.width = room && sizing?.width ? `${sizing.width}px` : '';
+  const height = room && (sizing?.height ?? room.tall);
+  box.style.height = height ? `${height}px` : '';
+}
+
+function grips(room) {
+  const grip = (cls, out, end) => {
+    const g = el('div', { cls: `grip ${cls}`, attrs: { title: S.tasks.size } });
+    g.addEventListener('pointerdown', (e) => startSizing(e, room, out, end));
+    g.addEventListener('dblclick', () => queueSize(room, () => api.sizeNote(null)));
+    return g;
+  };
+  return onEdge(room) ? [grip('side', true, false), grip('end', false, true), grip('corner', true, true)] : [grip('side', true, false)];
+}
+
+const ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'];
+/** @param {boolean} out its width changes, or its height above and below @param {boolean} end its height, beside the calendar */
+function startSizing(e, room, out, end) {
+  if (e.button !== 0 || sizing || moving) return;
+  e.preventDefault();
+  const root = document.documentElement;
+  const { width, height } = $('todo').getBoundingClientRect();
+  // On the screen: the window changes under the pointer.
+  const from = { x: e.screenX, y: e.screenY };
+  let at = from;
+  let ready = null;
+  const clamp = (v, min, max) => Math.round(Math.max(min, Math.min(v, max)));
+  const blank = () => parseFloat(root.style.getPropertyValue('--blank')) || 0;
+  const wanted = () => {
+    const outward = { left: from.x - at.x, right: at.x - from.x, top: from.y - at.y, bottom: at.y - from.y }[room.side];
+    const space = grown(room.side) + (room.side === 'bottom' ? blank() - 2 : -6);
+    if (!onEdge(room)) return { height: clamp(height + outward, NOTE_MIN.height, space) };
+    return {
+      width: out ? clamp(width + outward, NOTE_MIN.width, space) : Math.round(width),
+      height: end ? clamp(height + at.y - from.y, NOTE_MIN.height, window.innerHeight - 12 - grown('top')) : Math.round(height),
+    };
+  };
+  const move = (ev) => {
+    at = { x: ev.screenX, y: ev.screenY };
+    if (!ready && Math.hypot(at.x - from.x, at.y - from.y) < 4) return; // a click
+    if (!ready) {
+      root.setPointerCapture(e.pointerId); // not before: a double click has to reach the edge
+      sizing = wanted();
+      ready = queueSize(room, () => api.stretchNote());
+    }
+    if (moving) return;
+    sizing = wanted();
+    renderUpcoming();
+  };
+  const stop = async () => {
+    root.removeEventListener('pointermove', move);
+    for (const end of ENDS) root.removeEventListener(end, stop);
+    if (!ready) return;
+    await ready;
+    if (!listShown.has('tasks')) { sizing = null; return; }
+    sizing = wanted();
+    renderUpcoming();
+    // Only what was dragged: scaled screens round the rest, and it would change a little every time.
+    const size = !onEdge(room) ? sizing.height + (room.side === 'bottom' ? 2 - blank() : 6) : sizing.width + 6;
+    const wish = { ...(out ? { size } : {}), ...(end ? { tall: sizing.height } : {}) };
+    await queueSize(room, () => api.sizeNote(wish), true);
+  };
+  root.addEventListener('pointermove', move);
+  for (const end of ENDS) root.addEventListener(end, stop);
+}
+
+/** Changes the room of the note, after what the lists are doing. @param {boolean} [last] the size is the final one */
+function queueSize({ side }, ask, last = false) {
+  listJob = listJob.then(async () => {
+    const wing = wings.find((w) => w.side === side);
+    if (!wing || !listShown.has('tasks')) { sizing = null; return; }
+    [moving, movingSide] = [true, side];
+    measure();
+    const before = inner(side);
+    const room = await Promise.race([call(ask), pause(3 * WINDOW_ANSWERS_MS)]);
+    // What the window really is counts, also when the answer is late: or the calendar would take the difference.
+    let now = inner(side);
+    const same = room?.side === side && Math.abs(room.size - wing.size) < 1;
+    for (let i = 0; i < 40 && !same; i++) {
+      await pause(16);
+      const then = now;
+      now = inner(side);
+      if (now !== before && now === then) break;
+    }
+    wing.size += now - before;
+    if (last) sizing = null;
+    if (room?.side === side && !sizing) plan = { ...plan, tasks: room };
+    [moving, movingSide] = [false, null];
+    redraw();
+  }).catch(closeAfterError);
+  return listJob;
 }
 
 /** The to-do list in a window of its own. */
@@ -475,7 +580,7 @@ function fitBlank() {
   style.setProperty('--blank', '0px'); // the calendar at its full height
   let blank = 0;
   if (grown('bottom')) {
-    const last = [$('upcoming-toggle'), $('todo-toggle'), $('status')].map((n) => n.getBoundingClientRect().bottom); // 0 when hidden
+    const last = [$('grid'), $('below'), $('status')].map((n) => n.getBoundingClientRect().bottom); // 0 when hidden
     blank = Math.max(0, Math.floor($('upcoming').parentElement.getBoundingClientRect().bottom - Math.max(...last)));
   }
   style.setProperty('--blank', `${blank}px`);
@@ -563,6 +668,7 @@ async function syncList() {
 async function closeAfterError() {
   listOpen = new Set();
   listShown = new Set();
+  sizing = null;
   plan = { events: null, tasks: null };
   await Promise.race([call(() => api.closeList()), pause(WINDOW_ANSWERS_MS)]);
   await pause(100);
@@ -1225,7 +1331,7 @@ function init() {
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(hideListTimer);
     hideListTimer = setTimeout(() => {
-      if (!FREE) openList(false);
+      if (!FREE) { if (!sizing) openList(false); }
       else if (ticked.size) { ticked.clear(); renderUpcoming(); }
     }, HIDE_LIST_MS);
   });
