@@ -788,8 +788,8 @@ try {
 
   await check('the list opens on the chosen side; the calendar keeps its size and its layout', async () => {
     const SIDE = { left: 246, right: 246, top: 190, bottom: 190 };
-    const cases = [[260, 380, 'none'], [460, 600, 'none'], [240, 260, 'christmas']]
-      .flatMap(([w, h, theme]) => Object.keys(SIDE).filter((s) => s !== 'bottom' || h === 260).map((s) => [w, h, theme, s]));
+    const cases = [[260, 380, 'none'], [460, 600, 'none'], [240, 260, 'christmas'], [260, 288, 'none'], [460, 400, 'none']]
+      .flatMap(([w, h, theme]) => Object.keys(SIDE).filter((s) => (s !== 'bottom' || h < 290 || h === 400) && (s === 'bottom' || ![288, 400].includes(h))).map((s) => [w, h, theme, s]));
     await Promise.all([0, 1, 2].map(async (lane) => {
       for (const [width, height, theme, side] of cases.filter((_, i) => i % 3 === lane)) {
         const at = `${side} ${width}x${height}`;
@@ -818,7 +818,11 @@ try {
         const before = await look();
         await p2.locator('.toggle').click();
         await p2.waitForSelector('#out .row');
-        eq(await look(), before, `calendar with the list open, ${at}`);
+        const after = await look();
+        // Opened below, the panel ends at the arrow: no empty space before the list.
+        eq(side === 'bottom' ? { ...after, h: 0 } : after, side === 'bottom' ? { ...before, h: 0 } : before, `calendar with the list open, ${at}`);
+        const text = await p2.evaluate(() => [...document.querySelectorAll('#out .row .tx')].map((n) => Math.round(n.getBoundingClientRect().x)));
+        eq(new Set(text).size, 1, `rows not aligned, ${at}: ${text}`);
         ok(await p2.locator('.grid').isVisible(), `days hidden, ${at}`);
         const v = p2.viewportSize();
         const w = await p2.locator('.wid').boundingBox();
@@ -826,13 +830,33 @@ try {
         ok(o.x >= 6 && o.y >= 6 && o.x + o.width <= v.width - 5.5 && o.y + o.height <= v.height - 5.5, `list outside the window, ${at}: ${JSON.stringify(o)}`);
         ok({ left: o.x + o.width <= w.x, right: o.x >= w.x + w.width, top: o.y + o.height <= w.y, bottom: o.y >= w.y + w.height }[side], `list over the calendar, ${at}: ${JSON.stringify([o, w])}`);
         ok((await p2.locator('#out .row').count()) >= 6, `few rows, ${at}`);
+        if (side === 'bottom') {
+          const arrow = await p2.locator('.toggle').boundingBox();
+          const gap = o.y - arrow.y - arrow.height;
+          ok(gap >= 0 && gap <= 14, `${gap}px between the arrow and the list, ${at}`);
+        }
         const lastRow = await p2.locator('#out .row').last().boundingBox();
         ok(lastRow.y + lastRow.height <= o.y + o.height, `last row cut, ${at}`);
-        await p2.screenshot({ path: path.join(OUT, `lato-${side}-${width}.png`) });
+        await p2.screenshot({ path: path.join(OUT, `lato-${side}-${width}x${height}.png`) });
         await p2.locator('#out .row').first().click();
         const pop = await p2.locator('.pop').boundingBox();
-        ok(pop.x >= w.x - 0.5 && pop.x + pop.width <= w.x + w.width + 0.5 && pop.y >= w.y - 0.5 && pop.y + pop.height <= w.y + w.height + 0.5, `card outside the calendar, ${at}: ${JSON.stringify(pop)}`);
+        await p2.locator('.pop').evaluate((n) => Promise.all(n.getAnimations().map((x) => x.finished)));
+        const onTop = await p2.evaluate(() => { const r = document.querySelector('.pop').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.bottom - 4)?.closest('.pop'); });
+        ok(onTop, `list over the card, ${at}`);
+        if (side === 'bottom') ok(pop.y >= 6 && pop.y + pop.height <= v.height - 6, `card outside the window, ${at}`);
+        else ok(pop.x >= w.x - 0.5 && pop.x + pop.width <= w.x + w.width + 0.5 && pop.y >= w.y - 0.5 && pop.y + pop.height <= w.y + w.height + 0.5, `card outside the calendar, ${at}: ${JSON.stringify(pop)}`);
         await p2.keyboard.press('Escape');
+        if (side === 'bottom') {
+          for (let i = 0; i < 5; i++) await p2.locator('#next').click(); // May 2027: six weeks
+          await p2.waitForTimeout(60);
+          const g = await p2.evaluate(() => {
+            const at2 = (sel) => document.querySelector(sel).getBoundingClientRect();
+            const rows = document.querySelectorAll('#out .row');
+            return { gap: at2('#out').top - at2('.toggle').bottom, arrow: at2('.toggle').top - at2('.grid .c:last-child').bottom, cut: rows[rows.length - 1].getBoundingClientRect().bottom - at2('#out').bottom, end: innerHeight - at2('#out').bottom };
+          });
+          ok(g.gap >= 0 && g.gap <= 14 && g.arrow >= -0.5 && g.cut <= 0 && g.end >= 5.5, `six weeks, ${at}: ${JSON.stringify(g)}`);
+          await p2.locator('#today').click();
+        }
         await p2.locator('.toggle').click();
         await p2.waitForFunction(() => !('out' in document.documentElement.dataset));
         ok(await p2.locator('#out').isHidden(), `list still there, ${at}`);

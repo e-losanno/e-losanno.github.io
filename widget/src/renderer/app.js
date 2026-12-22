@@ -288,6 +288,24 @@ function measure() {
   root.style.setProperty('--cal-w', `${cal.width - 2 * WINDOW_MARGIN}px`);
   root.style.setProperty('--cal-h', `${cal.height - 2 * WINDOW_MARGIN}px`);
   root.style.setProperty('--room', `${room ? room.size : 0}px`);
+  fitBlank();
+}
+
+/**
+ * Empty space at the bottom of the calendar: a list below starts right after the arrow.
+ * @returns {boolean} whether it changed
+ */
+function fitBlank() {
+  const { style } = document.documentElement;
+  const before = style.getPropertyValue('--blank');
+  style.setProperty('--blank', '0px'); // the calendar at its full height
+  let blank = 0;
+  if (room?.side === 'bottom') {
+    const last = [$('upcoming-toggle'), $('status')].map((n) => n.getBoundingClientRect().bottom); // 0 when hidden
+    blank = Math.max(0, Math.floor($('upcoming').parentElement.getBoundingClientRect().bottom - Math.max(...last)));
+  }
+  style.setProperty('--blank', `${blank}px`);
+  return before !== `${blank}px`;
 }
 
 const across = (s) => (s === 'left' || s === 'right' ? 'width' : 'height');
@@ -868,9 +886,12 @@ async function start() {
     syncWriteButtons();
   };
   api.onLook(setLook);
-  const snow = new ResizeObserver(fitSnow);
-  snow.observe($('grid'));
-  snow.observe($('upcoming'));
+  // A month with one more week, or a message, moves what is below.
+  const below = new ResizeObserver(() => {
+    if (fitBlank()) renderUpcoming();
+    fitSnow();
+  });
+  for (const id of ['grid', 'upcoming', 'status']) below.observe($(id));
   api.onNotice(showNotice);
   setLook(await call(() => api.getLook()));
   let pushed = false;

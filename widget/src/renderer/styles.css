@@ -286,6 +286,11 @@ button:disabled { cursor: default; opacity: .45; }
   border-radius: 4px;
 }
 
+/* One column for all the days, as wide as the widest. */
+:is(.list, .out) { grid-template-columns: auto minmax(0, 1fr); }
+:is(.list, .out) > * { grid-column: 1 / -1; }
+:is(.list, .out) > .row { grid-template-columns: subgrid; }
+
 .row:hover .tx { text-decoration: underline; text-decoration-thickness: 1px; }
 .row .d { min-width: 62px; font-weight: 800; font-size: 13px; line-height: 18px; white-space: nowrap; }
 
@@ -314,19 +319,20 @@ button:disabled { cursor: default; opacity: .45; }
 }
 
 [data-bg=clear] .out { background: rgba(17, 20, 24, .45); }
-.out .row { gap: 8px; position: relative; }
+.out .row { column-gap: 8px; position: relative; }
 .out .row .d { min-width: 44px; }
 
 [data-out=left] .wid, .small[data-out=left] .overlay { left: auto; width: var(--cal-w); }
 [data-out=right] .wid, .small[data-out=right] .overlay { right: auto; width: var(--cal-w); }
 [data-out=top] .wid, .small[data-out=top] .overlay { top: auto; height: var(--cal-h); }
-[data-out=bottom] .wid, .small[data-out=bottom] .overlay { bottom: auto; height: var(--cal-h); }
+[data-out=bottom] .wid { bottom: auto; height: calc(var(--cal-h) - var(--blank)); }
+.wid:has(.overlay:not([hidden])) { z-index: 1; } /* a card comes before the list */
 
 [data-out=left] .out { left: 6px; top: 6px; width: calc(var(--room) - 6px); }
 [data-out=right] .out { right: 6px; top: 6px; width: calc(var(--room) - 6px); }
 [data-out=top] .out, [data-out=bottom] .out { left: 6px; right: 6px; max-height: calc(var(--room) - 6px); }
 [data-out=top] .out { bottom: calc(var(--cal-h) + 12px); }
-[data-out=bottom] .out { top: calc(var(--cal-h) + 12px); }
+[data-out=bottom] .out { top: calc(var(--cal-h) - var(--blank) + 8px); max-height: calc(var(--room) + var(--blank) - 2px); }
 
 /* --- status line --- */
 .status {
@@ -577,7 +583,7 @@ button:disabled { cursor: default; opacity: .45; }
     background: var(--cell);
   }
 
-  .list .row { gap: 6px; font-size: 13px; }
+  .list .row { column-gap: 6px; font-size: 13px; }
   .list .row .d { min-width: 40px; font-size: 12px; }
   .list .row .tx { padding-left: 6px; }
   .status { flex: none; margin-top: 4px; font-size: 11px; line-height: 14px; min-height: 14px; }
