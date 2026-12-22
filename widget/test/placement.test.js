@@ -49,6 +49,14 @@ describe('room for the list', () => {
     expect(roomFor({ x: 100, y: 0, width: 460, height: 600 }, 'right', { x: 0, y: 0, width: 700, height: 700 })).toBeNull();
     expect(roomFor({ ...small, x: -300 }, 'right', { x: -1920, y: 0, width: 1920, height: 1040 }).side).toBe('left'); // second screen
   });
+  test('with the to-do list: always outside, higher, and with less when the screen is short', () => {
+    const large = { x: 800, y: 100, width: 460, height: 600 };
+    expect(roomFor(large, 'bottom', area, true)).toEqual({ side: 'bottom', size: 290 });
+    expect(roomFor({ ...large, y: 200 }, 'bottom', area, true)).toEqual({ side: 'bottom', size: 240 });
+    expect(roomFor({ ...large, y: 400 }, 'bottom', area, true)).toEqual({ side: 'top', size: 290 });
+    expect(roomFor(small, 'bottom', area, true)).toEqual({ side: 'bottom', size: 172 }); // 118 are already there, empty
+    expect(roomFor(small, 'right', area, true)).toEqual(roomFor(small, 'right', area));
+  });
   test('the calendar stays where it is, and the window comes back', () => {
     for (const side of ['left', 'right', 'top', 'bottom']) {
       const open = withRoom(small, { side, size: 200 });

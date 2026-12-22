@@ -32,6 +32,17 @@ contextBridge.exposeInMainWorld('calendarApi', {
   create: (form, eventId) => ipcRenderer.invoke('create', form, eventId),
   update: (ev, form, scope) => ipcRenderer.invoke('update', ev, form, scope),
   remove: (ev, scope) => ipcRenderer.invoke('remove', ev, scope),
+  addTask: (form) => ipcRenderer.invoke('addTask', form),
+  updateTask: (task, form) => ipcRenderer.invoke('updateTask', task, form),
+  setTaskDone: (task, done) => ipcRenderer.invoke('setTaskDone', task, done),
+  removeTask: (task) => ipcRenderer.invoke('removeTask', task),
+  openTasksPage: () => ipcRenderer.invoke('openTasksPage'),
+  signInForTasks: () => ipcRenderer.invoke('signInForTasks'),
+  /** The menu asks for the to-do list and the permission is missing. */
+  onAskTasks: (cb) => {
+    if (typeof cb !== 'function') return;
+    ipcRenderer.on('askTasks', () => cb());
+  },
   refresh: () => ipcRenderer.invoke('refresh'),
   timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 });

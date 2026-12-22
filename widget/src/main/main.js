@@ -55,6 +55,7 @@ function run() {
   /** While the list is open outside the calendar: its room, and the window without and with it. */
   let popped = null;
   let onListClosed = null;
+  let menu = null;
   let quitting = false;
 
   /** Secrets on disk only ever go through Windows' user-bound encryption. */
@@ -155,7 +156,7 @@ function run() {
   function planList() {
     if (popped) return popped.room;
     const b = win.getBounds();
-    return roomFor(b, look.side, screen.getDisplayMatching(b).workArea);
+    return roomFor(b, look.side, screen.getDisplayMatching(b).workArea, !!controller.getState().tasks);
   }
 
   function openList() {
@@ -234,6 +235,12 @@ function run() {
     handle('create', (form, eventId) => controller.create(form, eventId));
     handle('update', (ev, form, scope) => controller.update(ev, form, scope));
     handle('remove', (ev, scope) => controller.remove(ev, scope));
+    handle('addTask', (form) => controller.addTask(form));
+    handle('updateTask', (task, form) => controller.updateTask(task, form));
+    handle('setTaskDone', (task, done) => controller.setTaskDone(task, done));
+    handle('removeTask', (task) => controller.removeTask(task));
+    handle('openTasksPage', async () => { await shell.openExternal(controller.tasksPage()); });
+    handle('signInForTasks', () => controller.signInForTasks());
     handle('refresh', () => controller.refresh());
   }
 
@@ -263,6 +270,23 @@ function run() {
     try { store.setSettings({ bounds }); } catch { /* still applied until the next start */ }
   }
 
+  async function toggleTasks() {
+    if (controller.getState().tasks) {
+      await withListClosed();
+      controller.turnOffTasks();
+    } else if (!(await controller.turnOnTasks()) && win && !win.isDestroyed()) {
+      showWindow();
+      win.webContents.send('askTasks');
+    }
+    showTasksInMenu();
+  }
+
+  /** The tick follows the list, not the click. */
+  function showTasksInMenu() {
+    const item = menu?.getMenuItemById('tasks');
+    if (item) item.checked = !!controller.getState().tasks;
+  }
+
   /** @param {{background?: string, theme?: string, side?: string}} patch */
   async function setLook(patch) {
     if (patch.side) await withListClosed();
@@ -278,7 +302,7 @@ function run() {
     const image = nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 });
     tray = new Tray(image);
     tray.setToolTip('Calendario');
-    const menu = Menu.buildFromTemplate([
+    menu = Menu.buildFromTemplate([
       { label: S.tray.refresh, click: () => { controller.refresh(); updater?.checkNow(); } },
       {
         label: S.tray.size,
@@ -287,6 +311,7 @@ function run() {
       { label: S.tray.background, submenu: choices('background', BACKGROUNDS, S.tray.backgrounds) },
       { label: S.tray.theme, submenu: choices('theme', THEMES, S.tray.themes) },
       { label: S.tray.side, submenu: choices('side', SIDES, S.tray.sides) },
+      { id: 'tasks', label: S.tray.tasks, type: 'checkbox', checked: !!controller.getState().tasks, click: toggleTasks },
       {
         label: S.tray.reminders,
         submenu: [
@@ -344,6 +369,7 @@ function run() {
     controller.onState((state) => {
       if (win && !win.isDestroyed()) win.webContents.send('state', state);
       reminders.check(state);
+      showTasksInMenu();
     });
     setInterval(() => reminders.check(controller.getState()), REMINDERS_EVERY_MS);
 

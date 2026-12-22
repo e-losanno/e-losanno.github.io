@@ -104,6 +104,13 @@ function installFake(strings) {
     update: (e, form, scope) => call('update', [e, form, scope], { ok: true }),
     remove: (e, scope) => call('remove', [e, scope], { ok: true }),
     refresh: () => call('refresh', [], undefined),
+    addTask: (f) => call('addTask', [f], { ok: true }),
+    updateTask: (t, f) => call('updateTask', [t, f], { ok: true }),
+    setTaskDone: (t, d) => call('setTaskDone', [t, d], { ok: true }),
+    removeTask: (t) => call('removeTask', [t], { ok: true }),
+    openTasksPage: () => call('openTasksPage', [], undefined),
+    signInForTasks: () => call('signInForTasks', [], { ok: true }),
+    onAskTasks: (cb) => { window.__fake.askTasks = cb; },
     timeZone: 'Europe/Rome',
   };
 }
@@ -121,6 +128,12 @@ async function check(name, fn) {
     console.log(`  FAIL ${name}\n       ${String(e && e.message || e).split('\n').join('\n       ')}`);
   }
 }
+/** Checks with a page of their own: they run together, a few at a time. */
+const separates = [];
+const separate = (name, fn) => separates.push([name, fn]);
+const runSeparates = () => Promise.all([0, 1, 2].map(async () => {
+  while (separates.length) await check(...separates.shift());
+}));
 function eq(actual, expected, what = 'value') {
   const a = JSON.stringify(actual), b = JSON.stringify(expected);
   if (a !== b) throw new Error(`${what}: expected ${b}, got ${a}`);
@@ -659,7 +672,7 @@ try {
     ok(!cut, 'month title truncated at 380px');
   });
 
-  await check('small window: short title, event bars, day list on click, reachable buttons', async () => {
+  separate('small window: short title, event bars, day list on click, reachable buttons', async () => {
     for (const [width, height] of [[380, 480]]) {
       const ctx3 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
       const p3 = await ctx3.newPage();
@@ -730,7 +743,7 @@ try {
     }
   });
 
-  await check('lowest windows: only the arrow below the days; the open list takes their place', async () => {
+  separate('lowest windows: only the arrow below the days; the open list takes their place', async () => {
     for (const [width, height, theme] of [[240, 260, 'none'], [240, 260, 'christmas'], [460, 380, 'none']]) {
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
       const p2 = await ctx2.newPage();
@@ -786,7 +799,7 @@ try {
     }
   });
 
-  await check('the list opens on the chosen side; the calendar keeps its size and its layout', async () => {
+  separate('the list opens on the chosen side; the calendar keeps its size and its layout', async () => {
     const SIDE = { left: 246, right: 246, top: 190, bottom: 190 };
     const cases = [[260, 380, 'none'], [460, 600, 'none'], [240, 260, 'christmas'], [260, 288, 'none'], [460, 400, 'none']]
       .flatMap(([w, h, theme]) => Object.keys(SIDE).filter((s) => (s !== 'bottom' || h < 290 || h === 400) && (s === 'bottom' || ![288, 400].includes(h))).map((s) => [w, h, theme, s]));
@@ -866,7 +879,145 @@ try {
     }));
   });
 
-  await check('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {
+  separate('to-do list: shown with the events, added, edited, ticked, put back, deleted', async () => {
+    const items = [
+      { id: 'a', listId: 'L', title: 'Pagare la bolletta', due: '2026-11-28', note: 'codice 5' },
+      { id: 'b', listId: 'L', title: 'Chiamare il commercialista', due: '2026-12-01', note: '' },
+      { id: 'c', listId: 'L', title: 'Comprare i regali di Natale per tutta la famiglia', due: '2026-12-20', note: '' },
+      ...[...Array(9)].map((_, i) => ({ id: `m${i}`, listId: 'L', title: `Altra cosa ${i + 1}`, due: '', note: '' })),
+    ];
+    const cases = [[260, 380, { side: 'bottom', size: 172 }], [240, 260, { side: 'right', size: 246 }], [460, 600, { side: 'bottom', size: 290 }], [380, 480, null], [260, 380, null]];
+    await Promise.all(cases.map(async ([width, height, room], n) => {
+      const at = `${width}x${height} ${room?.side || 'inside'}`;
+      const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+      const p2 = await ctx2.newPage();
+      p2.setDefaultTimeout(5000);
+      p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+      await p2.exposeFunction('__resize', async (r, sign) => {
+        const v = p2.viewportSize();
+        const key = r.side === 'left' || r.side === 'right' ? 'width' : 'height';
+        await p2.setViewportSize({ ...v, [key]: v[key] + sign * r.size });
+      });
+      await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+      await p2.addInitScript(installFake, S);
+      await p2.goto(`${base}/src/renderer/index.html`);
+      await p2.waitForSelector('.c');
+      eq(await p2.locator('.task, .tasks-head').count(), 0, 'nothing about tasks when off');
+      await p2.evaluate(([r, t]) => {
+        document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)';
+        window.__fake.room = r;
+        window.__fake.look({ background: 'clear', theme: 'none', side: r?.side || 'bottom' });
+        window.__fake.push({ tasks: { items: t, error: '' } });
+      }, [room, items]);
+      const boxSel = room ? '#out' : '#upcoming';
+      const task = (text) => p2.locator(`${boxSel} .task`, { hasText: text });
+      const calls = (name) => p2.evaluate((x) => window.__fake.callsOf(x), name);
+      const pushItems = (t) => p2.evaluate((x) => window.__fake.push({ tasks: { items: x, error: '' } }), t);
+      await p2.locator('.toggle').click();
+      await p2.waitForSelector(`${boxSel} .task`);
+      const seen = await p2.evaluate((sel) => {
+        const b = document.querySelector(sel);
+        const r = b.getBoundingClientRect();
+        const last = [...b.querySelectorAll('.task')].pop().getBoundingClientRect();
+        return { rows: b.querySelectorAll('.row').length, tasks: b.querySelectorAll('.task').length, cut: last.bottom - r.bottom, end: innerHeight - r.bottom, right: innerWidth - r.right, text: b.querySelector('.tasks-title').textContent };
+      }, boxSel);
+      ok(seen.cut <= 0 && seen.end >= 0 && seen.right >= 0, `cut, ${at}: ${JSON.stringify(seen)}`);
+      ok(seen.rows >= 1 && seen.tasks >= (room ? 4 : 1), `too few, ${at}: ${JSON.stringify(seen)}`);
+      eq(seen.text, 'Da fare (12)', 'count');
+      ok((await task('bolletta').locator('.due').getAttribute('class')).includes('late'), 'late in red');
+      await p2.screenshot({ path: path.join(OUT, `dafare-${width}-${room?.side || 'dentro'}.png`) });
+      if (n > 2) { await ctx2.close(); return; }
+      eq(await task('commercialista').locator('.due').textContent(), S.today, 'due today');
+
+      await task('bolletta').getByRole('checkbox').click();
+      eq(await task('bolletta').getByRole('checkbox').getAttribute('aria-checked'), 'true', 'ticked at once');
+      await pushItems(items.slice(1));
+      ok((await p2.locator(`${boxSel} .task`).first().getAttribute('class')).includes('done'), 'stays in place, crossed out');
+      await p2.screenshot({ path: path.join(OUT, `dafare-fatta-${width}.png`) });
+      await task('bolletta').getByRole('checkbox').click();
+      eq(await task('bolletta').getByRole('checkbox').getAttribute('aria-checked'), 'false', 'put back');
+      await pushItems(items);
+      eq(await task('bolletta').count(), 1, 'only once');
+      eq((await calls('setTaskDone')).map((c) => [c.args[0].id, c.args[1]]), [['a', true], ['a', false]], 'calls');
+
+      await p2.evaluate((e) => { (window.__fake.results.setTaskDone ||= []).push({ ok: false, error: e }); }, S.needInternet);
+      await task('commercialista').getByRole('checkbox').click();
+      await p2.waitForFunction((e) => document.querySelector('#status').textContent === e, S.needInternet);
+      eq(await task('commercialista').getByRole('checkbox').getAttribute('aria-checked'), 'false', 'put back after an error');
+
+      await p2.locator('.task-add').click();
+      await p2.locator('#t-save').click();
+      eq(await p2.locator('.pop .err').textContent(), S.tasks.errTitle, 'empty');
+      await p2.locator('#t-title').fill('Prenotare il treno');
+      await p2.locator('#t-due').fill('2026-12-05');
+      await p2.waitForTimeout(150);
+      await p2.screenshot({ path: path.join(OUT, `dafare-nuova-${width}.png`) });
+      await p2.locator('#t-title').press('Enter');
+      await p2.waitForSelector('#overlay', { state: 'hidden' });
+      eq((await calls('addTask'))[0].args[0], { title: 'Prenotare il treno', due: '2026-12-05', note: '' }, 'added');
+
+      await task('bolletta').locator('.what').click();
+      eq([await p2.locator('#t-due').inputValue(), await p2.locator('#t-note').inputValue()], ['2026-11-28', 'codice 5'], 'edit form');
+      await p2.locator('#t-due').fill('');
+      await p2.locator('#t-save').click();
+      await p2.waitForSelector('#overlay', { state: 'hidden' });
+      eq((await calls('updateTask'))[0].args.map((x) => x.due), ['2026-11-28', ''], 'edited');
+      await task('bolletta').locator('.what').click();
+      await p2.locator('#t-delete').click();
+      eq(await p2.locator('.confirm p').textContent(), S.tasks.confirmDelete, 'asks');
+      await p2.locator('#c-yes').click();
+      await p2.waitForSelector('#overlay', { state: 'hidden' });
+      eq((await calls('removeTask')).length, 1, 'deleted');
+
+      await p2.locator('.tasks-title').click();
+      eq(await p2.locator('.pop .task').count(), 12, 'all of them in the card');
+      const last = p2.locator('.pop .task').last();
+      await last.scrollIntoViewIfNeeded();
+      await last.getByRole('checkbox').click();
+      eq(await last.getByRole('checkbox').getAttribute('aria-checked'), 'true', 'ticked in the card');
+      await p2.keyboard.press('Escape');
+      await ctx2.close();
+    }));
+  });
+
+  separate('to-do list: the two steps to turn it on, and what is missing', async () => {
+    for (const [width, height] of [[240, 260], [460, 600]]) {
+      const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+      const p2 = await ctx2.newPage();
+      p2.setDefaultTimeout(3000);
+      p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+      await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+      await p2.addInitScript(installFake, S);
+      await p2.goto(`${base}/src/renderer/index.html`);
+      await p2.waitForSelector('.c');
+      const calls = (name) => p2.evaluate((x) => window.__fake.callsOf(x).length, name);
+      await p2.evaluate(() => window.__fake.askTasks());
+      eq(await p2.locator('.steps h2').textContent(), S.tasks.turnOn, 'title');
+      await p2.waitForTimeout(150);
+      await p2.screenshot({ path: path.join(OUT, `dafare-attiva-${width}.png`) });
+      const b = await p2.locator('.pop').boundingBox();
+      ok(b.x >= 6 && b.y >= 6 && b.x + b.width <= width - 6 && b.y + b.height <= height - 6, `card ${JSON.stringify(b)}`);
+      const [step2, close] = [await p2.locator('#t-signin').boundingBox(), await p2.locator('#t-close').boundingBox()];
+      ok(step2.y + step2.height <= close.y, `second step out of sight at ${width}: ${JSON.stringify([step2, close])}`);
+      await p2.locator('#t-page').click();
+      eq(await calls('openTasksPage'), 1, 'page opened');
+      await p2.evaluate((e) => { window.__fake.results.signInForTasks = [{ ok: false, error: e }]; }, S.tasks.apiDisabled);
+      await p2.locator('#t-signin').click();
+      await p2.waitForFunction((e) => document.querySelector('.steps .err')?.textContent === e, S.tasks.apiDisabled);
+      await p2.evaluate(() => window.__fake.push({ tasks: { items: [], error: 'forbidden' } }));
+      ok(await p2.locator('.steps').isVisible(), 'stays while Google Tasks is off');
+      await p2.evaluate(() => window.__fake.push({ tasks: { items: [], error: '' } }));
+      ok(!(await p2.locator('.steps').isVisible()), 'closes when it works');
+      await p2.locator('.toggle').click();
+      eq(await p2.locator('.list .empty').textContent(), S.tasks.none, 'nothing to do');
+      await p2.evaluate(() => window.__fake.push({ tasks: { items: [], error: 'forbidden' } }));
+      await p2.locator('.list .link').click();
+      eq(await p2.locator('.steps .err').textContent(), S.tasks.apiDisabled, 'told again');
+      await ctx2.close();
+    }
+  });
+
+  separate('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {
     for (const [width, height, background] of [[460, 600, 'clear'], [460, 600, 'solid'], [260, 380, 'clear']]) {
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
       const p2 = await ctx2.newPage();
@@ -910,7 +1061,7 @@ try {
     }
   });
 
-  await check('the open list closes by itself after the mouse has left', async () => {
+  separate('the open list closes by itself after the mouse has left', async () => {
     const ctx2 = await browser.newContext({ viewport: { width: 460, height: 600 }, timezoneId: 'Europe/Rome', locale: 'it-IT' });
     const p2 = await ctx2.newPage();
     p2.on('pageerror', (e) => consoleErrors.push(String(e)));
@@ -934,7 +1085,7 @@ try {
     await ctx2.close();
   });
 
-  await check('update news replaces the status line for a while; an open form is reported', async () => {
+  separate('update news replaces the status line for a while; an open form is reported', async () => {
     const ctx2 = await browser.newContext({ viewport: { width: 460, height: 600 }, timezoneId: 'Europe/Rome', locale: 'it-IT' });
     const p2 = await ctx2.newPage();
     p2.on('pageerror', (e) => consoleErrors.push(String(e)));
@@ -957,7 +1108,7 @@ try {
     await ctx2.close();
   });
 
-  await check('at midnight on the last day the shown current month moves on; another month stays', async () => {
+  separate('at midnight on the last day the shown current month moves on; another month stays', async () => {
     const ctx2 = await browser.newContext({ viewport: { width: 460, height: 600 }, timezoneId: 'Europe/Rome', locale: 'it-IT' });
     const p2 = await ctx2.newPage();
     p2.on('pageerror', (e) => consoleErrors.push(String(e)));
@@ -978,6 +1129,7 @@ try {
     await ctx2.close();
   });
 
+  await runSeparates();
   await check('no console errors (CSP included)', async () => {
     eq(consoleErrors, [], 'console errors');
   });

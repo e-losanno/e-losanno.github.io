@@ -7,6 +7,7 @@ import {
 } from './oauth.js';
 import { CalendarClient, ForbiddenError } from './gcal.js';
 import { SyncEngine } from './sync.js';
+import { TasksClient, TaskSync } from './tasks.js';
 import { gridRange } from '../shared/month.js';
 import { localDay } from '../shared/events.js';
 import { isColorId } from '../shared/colors.js';
@@ -31,12 +32,16 @@ const isForm = (f) => isObject(f) && typeof f.title === 'string' && typeof f.dat
   optional(f.endDate, 'string') && optional(f.allDay, 'boolean') && optional(f.startTime, 'string') &&
   optional(f.endTime, 'string') && optional(f.note, 'string') && (f.colorId === undefined || isColorId(f.colorId)) &&
   (f.reminder === undefined || isReminder(f.reminder)) && (f.repeat === undefined || REPEATS.includes(f.repeat)) &&
-  (!f.repeatUntil || (typeof f.repeatUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.repeatUntil)));
+  (!f.repeatUntil || (typeof f.repeatUntil === 'string' && DAY.test(f.repeatUntil)));
 const isEvent = (ev) => isObject(ev) && typeof ev.id === 'string' && ev.id !== '' &&
   typeof ev.calendarId === 'string' && ev.calendarId !== '' &&
   optional(ev.seriesId, 'string') && optional(ev.originalStart, 'string');
 // Google event ids: base32hex characters, 5 to 1024 long.
 const isEventId = (id) => typeof id === 'string' && /^[0-9a-v]{5,1024}$/.test(id);
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const isTask = (t) => isObject(t) && [t.id, t.listId].every((v) => typeof v === 'string' && v !== '');
+const isTaskForm = (f) => isObject(f) && typeof f.title === 'string' && optional(f.note, 'string') &&
+  (!f.due || (typeof f.due === 'string' && DAY.test(f.due)));
 const isMonth = (year, month0) => Number.isInteger(year) && year >= 1970 && year <= 9999 &&
   Number.isInteger(month0) && month0 >= 0 && month0 <= 11;
 
@@ -74,6 +79,18 @@ export function createController({
   });
   const client = new CalendarClient({ fetch: timedFetch, tokens });
   const engine = new SyncEngine({ client, store, timeZone, now, setTimer, clearTimer });
+  const listeners = new Set();
+  const getState = () => ({ ...engine.state, tasks: tasks.state });
+  const push = () => { for (const cb of [...listeners]) { try { cb(getState()); } catch { /* must not break syncing */ } } };
+  const tasks = new TaskSync({
+    client: new TasksClient({ fetch: timedFetch, tokens }),
+    store,
+    online: () => engine.state.status === 'ok',
+    onChange: push,
+    setTimer,
+    clearTimer,
+  });
+  engine.onChange(push);
 
   /** The loopback listener of the sign-in in progress, if any. */
   let pendingSignIn = null;
@@ -92,6 +109,48 @@ export function createController({
     engine.setRange(from, to);
   }
 
+  /** @param {{needTasks?: boolean}} [o] needTasks: only with the permission for the to-do list */
+  async function signIn({ needTasks = false } = {}) {
+    const c = readClient();
+    if (!c) return { ok: false, error: S.badCredentials };
+    pendingSignIn?.close();
+    const state = randomBytes(16).toString('hex');
+    const { verifier, challenge } = makePkce();
+    const w = waitForCode({ state, timeoutMs: SIGN_IN_TIMEOUT_MS });
+    pendingSignIn = w;
+    try {
+      const redirectUri = await w.ready;
+      await openExternal(buildAuthUrl({ clientId: c.clientId, redirectUri, challenge, state, tasks: needTasks || tasks.on }));
+      const { code } = await w.result;
+      const t = await exchangeCode({
+        fetch: timedFetch, clientId: c.clientId, clientSecret: c.clientSecret, code, verifier, redirectUri, needTasks, now,
+      });
+      if (pendingSignIn !== w) return { ok: false }; // superseded meanwhile
+      // One read with the new tokens before keeping them: a disabled Calendar API
+      // would otherwise leave an empty calendar that never syncs.
+      const probe = new CalendarClient({ fetch: timedFetch, tokens: { getAccessToken: async () => t.access_token } });
+      try {
+        await probe.listCalendars();
+      } catch (e) {
+        if (pendingSignIn !== w) return { ok: false };
+        return { ok: false, error: e instanceof ForbiddenError ? S.apiDisabled : S.signInFailed };
+      }
+      if (pendingSignIn !== w) return { ok: false };
+      store.setSecret('tokens', t);
+      pendingSignIn = null;
+      await engine.resumeAfterSignIn();
+      await tasks.refresh(true);
+      return { ok: true };
+    } catch (e) {
+      // Closed by a newer sign-in or by sign-out: not an error to show.
+      if (pendingSignIn !== w || e?.message === 'closed') return { ok: false };
+      return { ok: false, error: e instanceof MissingScopeError ? S.missingScope : S.signInFailed };
+    } finally {
+      w.close();
+      if (pendingSignIn === w) pendingSignIn = null;
+    }
+  }
+
   return {
     /** Picks the initial status, shows the current month and starts syncing when signed in. */
     start() {
@@ -99,22 +158,24 @@ export function createController({
       setMonthRange(y, m - 1);
       if (!readClient()) engine.setStatus('setup');
       else if (!store.getSecret('tokens')) engine.setStatus('signin');
-      return engine.start();
+      return Promise.all([engine.start(), tasks.start()]);
     },
 
     stop() {
       engine.stop();
+      tasks.stop();
       pendingSignIn?.close();
       pendingSignIn = null;
     },
 
     getState() {
-      return { ...engine.state };
+      return getState();
     },
 
     /** @returns {() => void} unsubscribe */
     onState(cb) {
-      return engine.onChange(cb);
+      listeners.add(cb);
+      return () => listeners.delete(cb);
     },
 
     async setMonth(year, month0) {
@@ -142,54 +203,18 @@ export function createController({
         return { ok: false, error: S.saveFailed };
       }
       engine.clear();
+      tasks.clear();
       engine.setStatus('signin');
       return { ok: true };
     },
 
-    async signIn() {
-      const c = readClient();
-      if (!c) return { ok: false, error: S.badCredentials };
-      pendingSignIn?.close();
-      const state = randomBytes(16).toString('hex');
-      const { verifier, challenge } = makePkce();
-      const w = waitForCode({ state, timeoutMs: SIGN_IN_TIMEOUT_MS });
-      pendingSignIn = w;
-      try {
-        const redirectUri = await w.ready;
-        await openExternal(buildAuthUrl({ clientId: c.clientId, redirectUri, challenge, state }));
-        const { code } = await w.result;
-        const t = await exchangeCode({
-          fetch: timedFetch, clientId: c.clientId, clientSecret: c.clientSecret, code, verifier, redirectUri, now,
-        });
-        if (pendingSignIn !== w) return { ok: false }; // superseded meanwhile
-        // One read with the new tokens before keeping them: a disabled Calendar API
-        // would otherwise leave an empty calendar that never syncs.
-        const probe = new CalendarClient({ fetch: timedFetch, tokens: { getAccessToken: async () => t.access_token } });
-        try {
-          await probe.listCalendars();
-        } catch (e) {
-          if (pendingSignIn !== w) return { ok: false };
-          return { ok: false, error: e instanceof ForbiddenError ? S.apiDisabled : S.signInFailed };
-        }
-        if (pendingSignIn !== w) return { ok: false };
-        store.setSecret('tokens', t);
-        pendingSignIn = null;
-        await engine.resumeAfterSignIn();
-        return { ok: true };
-      } catch (e) {
-        // Closed by a newer sign-in or by sign-out: not an error to show.
-        if (pendingSignIn !== w || e?.message === 'closed') return { ok: false };
-        return { ok: false, error: e instanceof MissingScopeError ? S.missingScope : S.signInFailed };
-      } finally {
-        w.close();
-        if (pendingSignIn === w) pendingSignIn = null;
-      }
-    },
+    signIn: () => signIn(),
 
     signOut() {
       pendingSignIn?.close();
       pendingSignIn = null;
       engine.clear();
+      tasks.clear();
       engine.setStatus(readClient() ? 'signin' : 'setup');
       try { store.clearSecret('tokens'); } catch { /* the engine is signed out anyway */ }
       return { ok: true };
@@ -212,6 +237,55 @@ export function createController({
 
     async refresh() {
       await engine.refresh();
+      await tasks.refresh();
+    },
+
+    // --- to-do list ---
+
+    /** Turns the list on with the permissions there are. @returns {Promise<boolean>} false: they are not enough */
+    async turnOnTasks() {
+      await tasks.turnOn();
+      if (!tasks.state?.error) return true;
+      tasks.turnOff();
+      return false;
+    },
+
+    turnOffTasks() { tasks.turnOff(); },
+
+    /** Signs in again, asking for the to-do list too. The calendar keeps its access if this fails. */
+    async signInForTasks() {
+      const r = await signIn({ needTasks: true });
+      if (!r.ok) return r;
+      await tasks.turnOn();
+      return tasks.state?.error ? { ok: false, error: S.tasks.apiDisabled } : r;
+    },
+
+    /** Where Google Tasks is enabled for the user's own project. */
+    tasksPage() {
+      const project = /^(\d+)-/.exec(readClient()?.clientId || '')?.[1];
+      return `https://console.cloud.google.com/apis/library/tasks.googleapis.com${project ? `?project=${project}` : ''}`;
+    },
+
+    async addTask(form) {
+      if (!isTaskForm(form)) return BAD_INPUT;
+      if (!form.title.trim()) return { ok: false, error: S.tasks.errTitle };
+      return guarded(() => tasks.add(form));
+    },
+
+    async updateTask(task, form) {
+      if (!isTask(task) || !isTaskForm(form)) return BAD_INPUT;
+      if (!form.title.trim()) return { ok: false, error: S.tasks.errTitle };
+      return guarded(() => tasks.update(task, form));
+    },
+
+    async setTaskDone(task, done) {
+      if (!isTask(task) || typeof done !== 'boolean') return BAD_INPUT;
+      return guarded(() => tasks.setDone(task, done));
+    },
+
+    async removeTask(task) {
+      if (!isTask(task)) return BAD_INPUT;
+      return guarded(() => tasks.remove(task));
     },
   };
 }

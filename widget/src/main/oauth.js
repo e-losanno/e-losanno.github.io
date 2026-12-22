@@ -7,6 +7,8 @@ const SCOPES = [
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
   'https://www.googleapis.com/auth/calendar.events',
 ];
+/** Asked only of who turns on the to-do list. */
+const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
 
 export class AuthError extends Error {
   constructor(message = 'Autenticazione necessaria') {
@@ -29,12 +31,12 @@ export function makePkce() {
   return { verifier, challenge };
 }
 
-export function buildAuthUrl({ clientId, redirectUri, challenge, state }) {
+export function buildAuthUrl({ clientId, redirectUri, challenge, state, tasks = false }) {
   const p = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPES.join(' '),
+    scope: [...SCOPES, ...(tasks ? [TASKS_SCOPE] : [])].join(' '),
     access_type: 'offline',
     prompt: 'consent',
     code_challenge: challenge,
@@ -152,7 +154,8 @@ async function postToken(fetch, params) {
   return { res, data };
 }
 
-export async function exchangeCode({ fetch, clientId, clientSecret, code, verifier, redirectUri, now = Date.now }) {
+/** @param {{needTasks?: boolean}} o needTasks: without that permission too, the sign-in fails */
+export async function exchangeCode({ fetch, clientId, clientSecret, code, verifier, redirectUri, needTasks = false, now = Date.now }) {
   const { res, data } = await postToken(fetch, {
     grant_type: 'authorization_code',
     code,
@@ -164,7 +167,7 @@ export async function exchangeCode({ fetch, clientId, clientSecret, code, verifi
   if (!res.ok) throw new Error(`Scambio del codice fallito (${res.status}${data?.error ? `: ${data.error}` : ''})`);
   if (!data?.refresh_token) throw new Error('Google non ha restituito il refresh token');
   const granted = new Set(typeof data.scope === 'string' ? data.scope.split(/\s+/) : []);
-  if (!SCOPES.every((s) => granted.has(s))) throw new MissingScopeError();
+  if (![...SCOPES, ...(needTasks ? [TASKS_SCOPE] : [])].every((s) => granted.has(s))) throw new MissingScopeError();
   return {
     access_token: data.access_token,
     refresh_token: data.refresh_token,

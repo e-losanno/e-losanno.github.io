@@ -1,6 +1,6 @@
 // Window sizes offered in the tray menu, where a resized window goes, and the
 // room it takes beside the calendar while the list of the coming events is open.
-import { isLow } from '../shared/look.js';
+import { isLow, isSmall } from '../shared/look.js';
 
 export const MIN_SIZE = Object.freeze({ width: 240, height: 260 });
 
@@ -27,24 +27,36 @@ export function resizeAnchored(bounds, size, area) {
   };
 }
 
-const ROOM = Object.freeze({ left: 246, right: 246, top: 190, bottom: 190 });
+const WIDE = 246; // beside the calendar
+const HIGH = 190; // above or below it
+const HIGH_WITH_TASKS = 290;
+const DAYS_END = 262; // in the small layout nothing is drawn below this
 const OPPOSITE = Object.freeze({ left: 'right', right: 'left', top: 'bottom', bottom: 'top' });
 
 /**
  * Where the list opens, outside the calendar: on the chosen side, or on the
  * opposite one when the screen ends there.
+ * @param {boolean} [tasks] the to-do list comes after the events
  * @returns {{side: string, size: number}|null} null: inside the window
  */
-export function roomFor(bounds, side, area) {
-  if (side === 'bottom' && !isLow(bounds)) return null; // the window has room for it
+export function roomFor(bounds, side, area, tasks = false) {
+  if (side === 'bottom' && !tasks && !isLow(bounds)) return null; // the window has room for it
   const free = {
     left: bounds.x - area.x,
     right: area.x + area.width - bounds.x - bounds.width,
     top: bounds.y - area.y,
     bottom: area.y + area.height - bounds.y - bounds.height,
   };
-  const found = [side, OPPOSITE[side]].find((s) => free[s] >= ROOM[s]);
-  return found ? { side: found, size: ROOM[found] } : null;
+  const wanted = (s) => {
+    if (s === 'left' || s === 'right') return WIDE;
+    if (!tasks) return HIGH;
+    // Below the small layout, the empty end of the window counts too.
+    const empty = s === 'bottom' && isSmall(bounds) ? Math.max(0, bounds.height - DAYS_END) : 0;
+    return Math.max(HIGH / 2, HIGH_WITH_TASKS - empty);
+  };
+  const enough = (s) => Math.min(wanted(s), s === 'left' || s === 'right' ? WIDE : HIGH);
+  const found = [side, OPPOSITE[side]].find((s) => free[s] >= enough(s));
+  return found ? { side: found, size: Math.min(wanted(found), free[found]) } : null;
 }
 
 /** The window with that room, or without it (sign -1); the calendar stays where it is. */

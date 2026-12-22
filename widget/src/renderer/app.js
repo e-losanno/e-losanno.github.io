@@ -17,12 +17,16 @@ const HIDE_LIST_MS = 8_000;
 const UPCOMING_ROWS = 3;
 const UPCOMING_ROWS_SMALL = 8; // as many of these as fit
 const UPCOMING_ROWS_OUT = 14; // the same, beside the calendar
+const TASK_ROWS = 4;
+const TASK_ROWS_OUT = 14; // as many of these as fit
 const WINDOW_MARGIN = 6; // around the calendar, see .wid
 const GATES = new Set(['setup', 'signin']);
 const DEFAULT_COLOR = '#0a5cff';
 
 /** @type {{status: string, lastSync: number|null, events: object[]}} */
-let state = { status: 'ok', lastSync: null, events: [], calendars: [] };
+let state = { status: 'ok', lastSync: null, events: [], calendars: [], tasks: null };
+/** Tasks ticked while the list is open, id → {task, index, done}: they stay in place until it closes. */
+const ticked = new Map();
 let view = monthOf(today());
 /** Overlay views, topmost last. Each is a function that builds its card. */
 let stack = [];
@@ -249,10 +253,6 @@ function renderUpcoming() {
   const compact = small || !!room;
   const t = today();
   const evs = nextEvents(state.events, Date.now(), room ? UPCOMING_ROWS_OUT : small || low ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
-  if (!evs.length) {
-    box.append(el('div', { cls: 'empty', text: S.noUpcoming }));
-    return;
-  }
   const rows = evs.map((ev) => {
     const first = eventDays(ev, tz)[0];
     const day = first < t ? t : first;
@@ -260,9 +260,71 @@ function renderUpcoming() {
     const left = compact && day === t ? S.today : shortDay(day);
     return eventRow(ev, left, time ? `${time} · ${ev.title}` : ev.title);
   });
-  box.append(...rows);
+  if (rows.length) box.append(...rows);
+  else box.append(el('div', { cls: 'empty', text: S.noUpcoming }));
+  const todo = state.tasks ? tasksSection(box, room ? TASK_ROWS_OUT : TASK_ROWS) : [];
   if (!compact && !low) return;
-  while (rows.length > 1 && box.scrollHeight > box.clientHeight + 0.5) rows.pop().remove();
+  // Too many for the space: the longer of the two gives way.
+  while (rows.length + todo.length > 1 && box.scrollHeight > box.clientHeight + 0.5) {
+    (todo.length >= rows.length ? todo : rows).pop().remove();
+  }
+}
+
+/** The tasks to show: those to do, and those just ticked where they were. */
+function shownTasks() {
+  const items = [...state.tasks.items];
+  for (const [id, { task, index }] of ticked) {
+    if (!items.some((x) => x.id === id)) items.splice(Math.min(index, items.length), 0, task);
+  }
+  return items;
+}
+
+/** Appends the to-do list to the open list. @returns {HTMLElement[]} its rows */
+function tasksSection(box, max) {
+  const { items, error } = state.tasks;
+  const title = button(items.length ? fmt(S.tasks.count, { n: items.length }) : S.tasks.title, 'tasks-title',
+    () => openView(taskListView()), { title: S.tasks.all });
+  const add = writeAction(button('+', 'task-add', () => openView(taskFormView()), { 'aria-label': S.tasks.add }));
+  box.append(el('div', { cls: 'tasks-head' }, title, add));
+  if (error) {
+    box.append(el('div', { cls: 'empty' }, document.createTextNode(`${S.tasks.notReady} `),
+      button(S.tasks.fix, 'link', () => openView(tasksSetupView()))));
+    return [];
+  }
+  const tasks = shownTasks().slice(0, max);
+  if (!tasks.length) box.append(el('div', { cls: 'empty', text: S.tasks.none }));
+  const rows = tasks.map(taskRow);
+  box.append(...rows);
+  return rows;
+}
+
+function taskRow(task) {
+  const done = !!ticked.get(task.id)?.done;
+  const label = fmt(done ? S.tasks.undone : S.tasks.done, { t: task.title });
+  const check = writeAction(button('', 'tick', () => tick(task, !done), { role: 'checkbox', 'aria-checked': String(done), 'aria-label': label }));
+  const t = today();
+  const due = task.due && el('span', { cls: `due${task.due < t ? ' late' : ''}`, text: task.due === t ? S.today : shortDay(task.due) });
+  return el('div', { cls: `task${done ? ' done' : ''}` }, check,
+    button(task.title, 'what', () => { if (!done) openView(taskFormView(task)); }), due || null);
+}
+
+/** Ticked at once on screen, then in Google Tasks; put back if that fails. */
+async function tick(task, done) {
+  const before = ticked.get(task.id);
+  ticked.set(task.id, { task, index: before?.index ?? shownTasks().findIndex((x) => x.id === task.id), done });
+  redrawTasks();
+  const r = await call(() => api.setTaskDone(task, done));
+  if (r?.ok) return;
+  if (before) ticked.set(task.id, before);
+  else ticked.delete(task.id);
+  redrawTasks();
+  showNotice(r?.error || S.saveFailed);
+}
+
+function redrawTasks() {
+  renderUpcoming();
+  if (stack.at(-1)?.isTaskList) renderOverlay();
+  syncWriteButtons();
 }
 
 /** The snow of the Christmas theme ends with the calendar, or with the list when it is open. */
@@ -336,8 +398,9 @@ function openList(open) {
 async function syncList() {
   if (listShown === listOpen) return;
   listShown = listOpen;
+  ticked.clear();
   if (listShown) {
-    const plan = side === 'bottom' && !low ? null : await call(() => api.planList());
+    const plan = side === 'bottom' && !low && !state.tasks ? null : await call(() => api.planList());
     if (SIDES.includes(plan?.side) && plan.size > 0) {
       room = { side: plan.side, size: plan.size };
       moving = true;
@@ -750,6 +813,100 @@ function confirmView(ev) {
   };
 }
 
+/** @param {object} [task] none for a new one */
+function taskFormView(task) {
+  const build = () => {
+    const title = input('t-title', 'text', task?.title || '');
+    title.dataset.focus = '1';
+    title.maxLength = 1024;
+    const due = input('t-due', 'date', task?.due || '');
+    const note = el('textarea', { attrs: { id: 't-note', rows: '2' } });
+    note.value = task?.note || '';
+    note.maxLength = 8000;
+    const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
+    const save = writeAction(el('button', { cls: 'btn ok', text: S.save, attrs: { type: 'submit', id: 't-save' } }));
+    const cancel = button(S.cancel, 'btn', back, { id: 't-cancel' });
+    const del = task ? writeAction(button(S.delete, 'btn danger', () => openView(confirmTaskView(task)), { id: 't-delete' })) : null;
+    const form = el('form', { cls: 'event-form', attrs: { novalidate: '' } },
+      el('h2', { text: task ? S.tasks.editTask : S.tasks.newTask }),
+      field(S.tasks.what, title),
+      field(S.tasks.due, due),
+      field(S.note, note),
+      err,
+      el('div', { cls: 'btns' }, del, el('span', { cls: 'grow' }), cancel, save));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!title.value.trim()) { err.textContent = S.tasks.errTitle; return; }
+      if (!writable()) return;
+      err.textContent = '';
+      const f = { title: title.value, due: due.value, note: note.value };
+      settle(await busyCall(save, S.saving, [cancel, del].filter(Boolean), () => (task ? api.updateTask(task, f) : api.addTask(f))), err);
+    });
+    return card('', form);
+  };
+  build.isForm = true;
+  return build;
+}
+
+function confirmTaskView(task) {
+  return () => {
+    const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
+    const no = button(S.cancel, 'btn', back, { id: 'c-no', 'data-focus': '1' });
+    const yes = writeAction(button(S.delete, 'btn danger-fill', async () => {
+      if (busy) return;
+      err.textContent = '';
+      settle(await busyCall(yes, S.deleting, [no], () => api.removeTask(task)), err);
+    }, { id: 'c-yes' }));
+    return card('confirm', el('h2', { text: task.title }), el('p', { text: S.tasks.confirmDelete }), err, el('div', { cls: 'btns' }, no, yes));
+  };
+}
+
+function taskListView() {
+  const build = () => {
+    const tasks = state.tasks ? shownTasks() : [];
+    const add = writeAction(button(`+ ${S.tasks.title}`, 'btn ok', () => openView(taskFormView()), { id: 't-add', 'aria-label': S.tasks.add }));
+    return card('day-list',
+      el('h2', { text: S.tasks.title }),
+      el('div', { cls: 'items' }, ...(tasks.length ? tasks.map(taskRow) : [el('p', { text: S.tasks.none })])),
+      el('div', { cls: 'btns' }, button(S.close, 'btn', back, { 'data-focus': '1' }), add));
+  };
+  build.isTaskList = true;
+  return build;
+}
+
+/** The two steps that give the widget the permission for Google Tasks. */
+function tasksSetupView() {
+  const build = () => {
+    const err = el('div', { cls: 'err', attrs: { role: 'alert' }, text: state.tasks?.error ? S.tasks.apiDisabled : '' });
+    const page = button(S.tasks.step1, 'btn', () => call(() => api.openTasksPage()), { id: 't-page', 'data-focus': '1' });
+    const signin = button(S.tasks.step2, 'btn ok', async () => {
+      err.textContent = '';
+      signin.textContent = S.reopenBrowser;
+      const seq = ++signInSeq;
+      const r = await call(() => api.signInForTasks());
+      if (seq !== signInSeq) return; // a newer click took over
+      signin.textContent = S.tasks.step2;
+      if (!r?.ok) {
+        err.textContent = r?.error || '';
+        err.parentElement?.scrollTo(0, 0);
+        return;
+      }
+      if (stack.at(-1) === build) closeAll();
+      openList(true);
+    }, { id: 't-signin' });
+    return card('steps',
+      el('h2', { text: S.tasks.turnOn }),
+      err, // at the top, in sight in the smallest window too
+      el('p', { cls: 'intro', text: S.tasks.turnOnText }),
+      page, el('p', { cls: 'hint', text: S.tasks.step1Text }),
+      signin, el('p', { cls: 'hint', text: S.tasks.step2Text }),
+      el('div', { cls: 'btns' }, button(S.close, 'btn', back, { id: 't-close' })));
+  };
+  build.isTasksSetup = true;
+  return build;
+}
+
 function dayListView(date, events) {
   return () => {
     const items = events.map((ev) => {
@@ -812,9 +969,12 @@ function setState(s) {
     lastSync: typeof next.lastSync === 'number' ? next.lastSync : null,
     events: Array.isArray(next.events) ? next.events : [],
     calendars: Array.isArray(next.calendars) ? next.calendars : [],
+    tasks: next.tasks && Array.isArray(next.tasks.items) ? next.tasks : null,
   };
   if (state.status !== 'auth') reauth = { waiting: false, error: '' };
   render();
+  // The to-do list works now: its instructions have done their job.
+  if (state.tasks && !state.tasks.error && stack.at(-1)?.isTasksSetup && !busy) closeAll();
 }
 
 function init() {
@@ -834,6 +994,7 @@ function init() {
   $('upcoming').setAttribute('aria-label', S.upcoming);
   $('upcoming-toggle').addEventListener('click', () => openList(!listOpen));
   api.onCloseList(() => openList(false));
+  api.onAskTasks(() => { if (!stack.at(-1)?.isTasksSetup) openView(tasksSetupView()); });
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(hideListTimer);
     hideListTimer = setTimeout(() => openList(false), HIDE_LIST_MS);

@@ -45,6 +45,17 @@ export class Store {
     this._write('cache.json', JSON.stringify(c));
   }
 
+  getTasks() {
+    const t = this._readJson('tasks.json');
+    return Array.isArray(t) ? t : null;
+  }
+
+  /** @param {object[]|null} items null deletes the copy */
+  setTasks(items) {
+    if (items) this._write('tasks.json', JSON.stringify(items));
+    else fs.rmSync(this._path('tasks.json'), { force: true });
+  }
+
   getSecret(name) {
     try {
       return JSON.parse(this.crypto.decrypt(fs.readFileSync(this._path(`${name}.bin`))));
