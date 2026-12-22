@@ -3,8 +3,9 @@ import { addDays, localDay } from './events.js';
 
 /**
  * date and endDate are YYYY-MM-DD; endDate is the INCLUSIVE last local day
- * (missing/empty means same as date). Times are HH:MM.
- * @typedef {{ title: string, date: string, endDate: string, allDay: boolean, startTime: string, endTime: string, note: string }} EventForm
+ * (missing/empty means same as date). Times are HH:MM. colorId is Google's
+ * event colour, '' for the calendar's own.
+ * @typedef {{ title: string, date: string, endDate: string, allDay: boolean, startTime: string, endTime: string, note: string, colorId?: string }} EventForm
  */
 
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -38,7 +39,9 @@ function startEnd(f, timeZone) {
  * @param {string} timeZone IANA zone
  */
 export function formToGoogleEvent(f, timeZone) {
-  return { summary: f.title.trim(), description: f.note || '', ...startEnd(f, timeZone) };
+  return {
+    summary: f.title.trim(), description: f.note || '', ...(f.colorId ? { colorId: f.colorId } : {}), ...startEnd(f, timeZone),
+  };
 }
 
 /**
@@ -53,6 +56,7 @@ export function formToPatch(original, edited, timeZone) {
   const patch = {};
   if (original.title !== edited.title) patch.summary = edited.title.trim();
   if (original.note !== edited.note) patch.description = edited.note || '';
+  if ((original.colorId || '') !== (edited.colorId || '')) patch.colorId = edited.colorId || null;
   const when = ['date', 'allDay', 'startTime', 'endTime'].some((k) => original[k] !== edited[k])
     || lastDay(original) !== lastDay(edited);
   if (when) {
@@ -84,7 +88,7 @@ function localTime(iso, timeZone) {
  * @returns {EventForm}
  */
 export function eventToForm(ev, timeZone) {
-  const base = { title: ev.title, note: ev.note || '' };
+  const base = { title: ev.title, note: ev.note || '', colorId: ev.colorId || '' };
   if (ev.allDay) {
     const endDate = addDays(ev.end, -1);
     return { ...base, date: ev.start, endDate: endDate < ev.start ? ev.start : endDate, allDay: true, startTime: '09:00', endTime: '10:00' };

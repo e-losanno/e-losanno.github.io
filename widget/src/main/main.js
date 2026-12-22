@@ -11,7 +11,7 @@ import electronUpdater from 'electron-updater';
 import { createController } from './app-controller.js';
 import { createUpdater } from './updater.js';
 import { SIZES, MIN_SIZE, resizeAnchored } from './placement.js';
-import { BACKGROUNDS, toBackground } from '../shared/background.js';
+import { BACKGROUNDS, THEMES, toLook } from '../shared/look.js';
 import S, { fmt } from '../shared/strings.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -42,6 +42,7 @@ function run() {
   let tray = null;
   let store = null;
   let controller = null;
+  let look = toLook();
   /** Only in the installed app. */
   let updater = null;
   let editing = false;
@@ -167,7 +168,7 @@ function run() {
       });
     };
     handle('getState', () => controller.getState());
-    handle('getBackground', () => toBackground(store.getSettings().background));
+    handle('getLook', () => look);
     handle('setEditing', (value) => {
       editing = value === true;
       if (!editing) updater?.editingDone();
@@ -190,13 +191,17 @@ function run() {
     try { store.setSettings({ bounds }); } catch { /* still applied until the next start */ }
   }
 
-  function setBackground(background) {
-    try { store.setSettings({ background }); } catch { /* still applied until the next start */ }
-    if (win && !win.isDestroyed()) win.webContents.send('background', background);
+  /** @param {{background?: string, theme?: string}} patch */
+  function setLook(patch) {
+    look = { ...look, ...patch };
+    try { store.setSettings(patch); } catch { /* still applied until the next start */ }
+    if (win && !win.isDestroyed()) win.webContents.send('look', look);
   }
 
   function createTray() {
-    const background = toBackground(store.getSettings().background);
+    const choices = (key, values, labels) => values.map((v) => ({
+      label: labels[v], type: 'radio', checked: v === look[key], click: () => setLook({ [key]: v }),
+    }));
     const image = nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 });
     tray = new Tray(image);
     tray.setToolTip('Calendario');
@@ -206,15 +211,8 @@ function run() {
         label: S.tray.size,
         submenu: Object.entries(SIZES).map(([k, size]) => ({ label: S.tray.sizes[k], click: () => setSize(size) })),
       },
-      {
-        label: S.tray.background,
-        submenu: BACKGROUNDS.map((b) => ({
-          label: S.tray.backgrounds[b],
-          type: 'radio',
-          checked: b === background,
-          click: () => setBackground(b),
-        })),
-      },
+      { label: S.tray.background, submenu: choices('background', BACKGROUNDS, S.tray.backgrounds) },
+      { label: S.tray.theme, submenu: choices('theme', THEMES, S.tray.themes) },
       {
         label: S.tray.autostart,
         type: 'checkbox',
@@ -238,6 +236,7 @@ function run() {
 
   app.whenReady().then(() => {
     store = new Store(app.getPath('userData'), crypto);
+    look = toLook(store.getSettings());
 
     // Start with Windows by default, once. Only for the installed app: in
     // development it would register the bare Electron binary.

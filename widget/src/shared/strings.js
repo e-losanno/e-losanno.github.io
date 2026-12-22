@@ -51,6 +51,11 @@ const S = {
   noUpcoming: 'Nessun appuntamento in arrivo',
   location: 'Luogo',
   signingIn: "Completa l'accesso nel browser…",
+  color: 'Colore',
+  colors: {
+    '': 'come il calendario', 11: 'rosso', 4: 'rosa', 6: 'arancione', 5: 'giallo', 2: 'verde chiaro', 10: 'verde',
+    7: 'azzurro', 9: 'blu', 1: 'lavanda', 3: 'viola', 8: 'grigio',
+  },
   update: {
     checking: 'Cerco una versione nuova…',
     none: 'Hai già la versione più recente ({v})',
@@ -66,6 +71,8 @@ const S = {
     sizes: { small: 'Piccolo', medium: 'Medio', large: 'Grande' },
     background: 'Sfondo',
     backgrounds: { clear: 'Trasparente', light: 'Semitrasparente', solid: 'Bianco' },
+    theme: 'Tema',
+    themes: { none: 'Normale', christmas: 'Natale' },
     autostart: 'Avvia con Windows',
     signOut: 'Disconnetti account',
     quit: 'Esci',

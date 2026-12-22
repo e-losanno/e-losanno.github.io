@@ -3,7 +3,8 @@
 import S, { fmt } from '../shared/strings.js';
 import { buildMonthGrid, nextEvents } from '../shared/month.js';
 import { validateForm, eventToForm } from '../shared/form.js';
-import { toBackground } from '../shared/background.js';
+import { toLook } from '../shared/look.js';
+import { COLOR_CHOICES, EVENT_COLORS } from '../shared/colors.js';
 import { newEventId, localDay, eventDays } from '../shared/events.js';
 
 const api = window.calendarApi;
@@ -430,11 +431,29 @@ function input(id, type, value) {
   return node;
 }
 
+/** A row of coloured dots with the name of the chosen one. */
+function colorPicker(initial) {
+  const name = el('span', { cls: 'color-name', text: S.colors[initial] });
+  const dots = COLOR_CHOICES.map((id) => {
+    const dot = el('input', { attrs: { type: 'radio', name: 'color', value: id, title: S.colors[id], 'aria-label': S.colors[id] } });
+    if (id) dot.style.setProperty('--c', safeColor(EVENT_COLORS[id]));
+    dot.checked = id === initial;
+    dot.addEventListener('change', () => { name.textContent = S.colors[id]; });
+    return dot;
+  });
+  return {
+    node: el('div', { cls: 'colors', attrs: { role: 'radiogroup', 'aria-label': S.color } },
+      el('div', { cls: 'lbl' }, document.createTextNode(`${S.color}: `), name),
+      el('div', { cls: 'dots' }, ...dots)),
+    value: () => dots.find((d) => d.checked)?.value ?? '',
+  };
+}
+
 function formView({ ev = null, date = null }) {
   // One id per new-event form: a retry after an uncertain save cannot duplicate it.
   const eventId = ev ? null : newEventId();
   const init = ev ? eventToForm(ev, tz) : {
-    title: '', date, endDate: date, allDay: false, startTime: '09:00', endTime: '10:00', note: '',
+    title: '', date, endDate: date, allDay: false, startTime: '09:00', endTime: '10:00', note: '', colorId: '',
   };
 
   const build = () => {
@@ -451,6 +470,7 @@ function formView({ ev = null, date = null }) {
     const end = input('f-end', 'time', v.endTime);
     const note = el('textarea', { attrs: { id: 'f-note', rows: '2' } });
     note.value = v.note;
+    const color = colorPicker(v.colorId || '');
     const times = el('div', { cls: 'two' }, field(S.start, start), field(S.end, end));
     times.hidden = allDay.checked;
     const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
@@ -459,7 +479,7 @@ function formView({ ev = null, date = null }) {
 
     const read = () => ({
       title: title.value, date: dateIn.value, endDate: endIn.value || dateIn.value, allDay: allDay.checked,
-      startTime: start.value, endTime: end.value, note: note.value,
+      startTime: start.value, endTime: end.value, note: note.value, colorId: color.value(),
     });
 
     let prevDate = dateIn.value;
@@ -481,6 +501,7 @@ function formView({ ev = null, date = null }) {
     const form = el('form', { cls: 'event-form', attrs: { novalidate: '' } },
       el('h2', { text: ev ? S.editEvent : S.newEvent }),
       field(S.title, title),
+      color.node,
       el('div', { cls: 'two' }, field(S.date, dateIn), field(S.endDate, endIn)),
       el('label', { cls: 'check' }, allDay, document.createTextNode(S.allDay)),
       times,
@@ -658,10 +679,17 @@ function showNotice(text) {
 async function start() {
   if (!api) return;
   init();
-  const setBackground = (b) => { document.documentElement.dataset.bg = toBackground(b); };
-  api.onBackground(setBackground);
+  const setLook = (l) => {
+    const { background, theme } = toLook(l);
+    document.documentElement.dataset.bg = background;
+    if (document.documentElement.dataset.theme === theme) return;
+    document.documentElement.dataset.theme = theme;
+    renderGrid(); // the decorations take a little room
+    syncWriteButtons();
+  };
+  api.onLook(setLook);
   api.onNotice(showNotice);
-  setBackground(await call(() => api.getBackground()));
+  setLook(await call(() => api.getLook()));
   let pushed = false;
   api.onState((s) => { pushed = true; setState(s); });
   const s = await call(() => api.getState());

@@ -10,7 +10,7 @@ import S, { fmt } from '../src/shared/strings.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'out');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
+const TYPES = { ".svg": "image/svg+xml", '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
 
 function startServer() {
   const server = http.createServer(async (req, res) => {
@@ -61,7 +61,8 @@ function installFake(strings) {
     range: { from: '2026-11-30', to: '2027-01-03' },
   };
   let listener = null;
-  let bgListener = null;
+  let lookListener = null;
+  let look = { background: 'solid', theme: 'none' };
   let noticeListener = null;
   const calls = [];
   const results = {}; // name -> queue of results to return
@@ -80,15 +81,15 @@ function installFake(strings) {
     results,
     strings,
     push(patch) { state = { ...state, ...patch }; if (listener) listener(structuredClone(state)); },
-    background(b) { if (bgListener) bgListener(b); },
+    look(patch) { look = { ...look, ...patch }; if (lookListener) lookListener(look); },
     notice(t) { if (noticeListener) noticeListener(t); },
     callsOf(name) { return calls.filter((c) => c.name === name); },
   };
   window.calendarApi = {
     getState: async () => structuredClone(state),
     onState: (cb) => { listener = cb; },
-    getBackground: async () => 'solid',
-    onBackground: (cb) => { bgListener = cb; },
+    getLook: async () => look,
+    onLook: (cb) => { lookListener = cb; },
     onNotice: (cb) => { noticeListener = cb; },
     setEditing: async (v) => { calls.push({ name: 'setEditing', args: [v] }); },
     setMonth: (year, month0) => call('setMonth', [year, month0], undefined),
@@ -224,7 +225,7 @@ try {
     const css = (sel, prop) => page.locator(sel).first().evaluate((n, p) => getComputedStyle(n)[p], prop);
     const alpha = (c) => { const m = c.match(/^rgba\(.*, ([\d.]+)\)$/); return m ? Number(m[1]) : 1; };
     ok(alpha(await css('.wid', 'backgroundColor')) >= 0.9, 'solid panel at start');
-    await fake(() => window.__fake.background('clear'));
+    await fake(() => window.__fake.look({ background: 'clear' }));
     const panel = alpha(await css('.wid', 'backgroundColor'));
     // Not exactly 0: Windows may let clicks fall through fully transparent pixels.
     ok(panel > 0 && panel <= 0.02, `panel alpha ${panel}`);
@@ -239,11 +240,11 @@ try {
     await page.screenshot({ path: path.join(OUT, 'widget-clear-form.png') });
     await page.locator('.pop').getByRole('button', { name: S.cancel }).click();
     eq(await overlayOpen(), false, 'card closed');
-    await fake(() => window.__fake.background('light'));
+    await fake(() => window.__fake.look({ background: 'light' }));
     const light = alpha(await css('.wid', 'backgroundColor'));
     ok(light > 0.3 && light < 0.8, `light panel alpha ${light}`);
     await page.screenshot({ path: path.join(OUT, 'widget-light.png') });
-    await fake(() => window.__fake.background('solid'));
+    await fake(() => window.__fake.look({ background: 'solid' }));
   });
 
   await check('5-event day shows 3 labels and "+2 altri"; clicking lists 5', async () => {
@@ -375,11 +376,15 @@ try {
     eq(await page.locator('#f-title').inputValue(), 'Volo Roma', 'title');
     eq(await page.locator('#f-start').inputValue(), '07:45', 'start');
     await page.locator('#f-title').fill('Volo per Roma');
+    eq(await page.locator('.dots input').count(), 12, 'colours');
+    eq(await page.locator('.color-name').textContent(), S.colors[''], 'no colour of its own');
+    await page.locator('.dots input[value="11"]').click();
+    eq(await page.locator('.color-name').textContent(), S.colors[11], 'name of the chosen colour');
     await page.locator('#f-save').click();
     await sleep(500);
     const calls = await callsOf('update');
     eq(calls.length, 1, 'update calls');
-    eq([calls[0].args[0].id, calls[0].args[1].title, calls[0].args[1].date], ['e03', 'Volo per Roma', '2026-12-03'], 'args');
+    eq([calls[0].args[0].id, calls[0].args[1].title, calls[0].args[1].date, calls[0].args[1].colorId], ['e03', 'Volo per Roma', '2026-12-03', '11'], 'args');
     ok(!(await overlayOpen()), 'overlay closed');
   });
 
@@ -611,7 +616,7 @@ try {
       const bars = p2.locator('.c[data-date="2026-12-15"] .e:visible');
       ok((await bars.count()) >= 1, `no event bars at ${at}`);
       ok((await bars.first().boundingBox()).height <= 6, 'bars are thin');
-      await p2.evaluate(() => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.background('clear'); });
+      await p2.evaluate(() => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.look({ background: 'clear' }); });
       await p2.screenshot({ path: path.join(OUT, `widget-${at}.png`) });
       if (height >= 290) {
         await p2.locator('.list .toggle').click();
@@ -634,6 +639,42 @@ try {
       const wide = await p2.locator('.pop').evaluate((n) => n.scrollWidth > n.clientWidth);
       ok(!wide, `form scrolls sideways at ${at}`);
       await p2.screenshot({ path: path.join(OUT, `form-${at}.png`) });
+      await ctx2.close();
+    }
+  });
+
+  await check('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {
+    for (const [width, height, background] of [[460, 600, 'clear'], [460, 600, 'solid'], [260, 380, 'clear']]) {
+      const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+      const p2 = await ctx2.newPage();
+      p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+      p2.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+      await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+      await p2.addInitScript(installFake, S);
+      const files = [];
+      p2.on('response', (r) => { if (r.url().endsWith('.svg')) files.push(r.status()); });
+      await p2.goto(`${base}/src/renderer/index.html`);
+      await p2.waitForSelector('.c');
+      await p2.evaluate((b) => {
+        document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)';
+        window.__fake.look({ background: b, theme: 'christmas' });
+      }, background);
+      await p2.waitForTimeout(150);
+      eq(files, [200, 200], 'pictures loaded');
+      eq(await p2.evaluate(() => document.getAnimations().length), 0, 'animations');
+      const last = await p2.locator('.grid .c').last().boundingBox();
+      ok(last.y + last.height <= height, 'last week outside the window');
+      eq(await p2.locator('.grid .c').evaluateAll((cs) => cs.filter((c) => c.scrollHeight > c.clientHeight + 0.5).length), 0, 'clipped days');
+      await p2.screenshot({ path: path.join(OUT, `natale-${width}-${background}.png`) });
+      await p2.locator('#add').click();
+      await p2.locator('.pop').evaluate((n) => Promise.all(n.getAnimations().map((x) => x.finished)));
+      ok(await p2.locator('#f-save').isVisible(), 'form usable');
+      const box = await p2.locator('.pop').boundingBox();
+      ok(box.y >= 0 && box.y + box.height <= height, 'form outside the window');
+      await p2.screenshot({ path: path.join(OUT, `natale-form-${width}-${background}.png`) });
+      await p2.locator('#f-cancel').click();
+      await p2.evaluate(() => window.__fake.look({ theme: 'none' }));
+      eq(await p2.locator('.wid').evaluate((n) => getComputedStyle(n, '::after').content), 'none', 'garland gone');
       await ctx2.close();
     }
   });

@@ -60,9 +60,9 @@ describe('getColors', () => {
 describe('listEvents', () => {
   it('follows pages, sends bearer, computes time bounds', async () => {
     const { client, calls } = setup((url) => {
-      if (url.includes('/colors')) return json(200, { event: { 5: { background: '#555' } } });
+      if (url.includes('/colors')) return json(200, { event: { 12: { background: '#555' } } });
       if (!url.includes('pageToken')) {
-        return json(200, { items: [{ id: 'e1', summary: 'one', colorId: '5', start: { date: '2026-12-01' }, end: { date: '2026-12-02' } }], nextPageToken: 'P2' });
+        return json(200, { items: [{ id: 'e1', summary: 'one', colorId: '12', start: { date: '2026-12-01' }, end: { date: '2026-12-02' } }], nextPageToken: 'P2' });
       }
       return json(200, { items: [{ id: 'e2', start: { dateTime: '2026-12-02T10:00:00Z' }, end: { dateTime: '2026-12-02T11:00:00Z' } }] });
     });

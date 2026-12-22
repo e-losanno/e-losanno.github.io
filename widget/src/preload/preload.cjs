@@ -8,10 +8,10 @@ contextBridge.exposeInMainWorld('calendarApi', {
     if (typeof cb !== 'function') return;
     ipcRenderer.on('state', (_event, state) => cb(state));
   },
-  getBackground: () => ipcRenderer.invoke('getBackground'),
-  onBackground: (cb) => {
+  getLook: () => ipcRenderer.invoke('getLook'),
+  onLook: (cb) => {
     if (typeof cb !== 'function') return;
-    ipcRenderer.on('background', (_event, background) => cb(background));
+    ipcRenderer.on('look', (_event, look) => cb(look));
   },
   onNotice: (cb) => {
     if (typeof cb !== 'function') return;

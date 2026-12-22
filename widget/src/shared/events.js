@@ -1,8 +1,9 @@
-/** @typedef {{ id: string, calendarId: string, title: string, start: string, end: string, allDay: boolean, color: string, note: string, location: string, canEdit: boolean, fromGmail: boolean }} WidgetEvent */
+/** @typedef {{ id: string, calendarId: string, title: string, start: string, end: string, allDay: boolean, color: string, colorId: string, note: string, location: string, canEdit: boolean, fromGmail: boolean }} WidgetEvent */
 /** @typedef {{ id: string, summary: string, color: string, accessRole: string, primary: boolean }} WidgetCalendar */
 /** @typedef {{ status: 'setup'|'signin'|'ok'|'offline'|'auth', lastSync: number|null, events: WidgetEvent[], calendars: WidgetCalendar[], range: {from: string, to: string} }} SyncState */
 
 import S from './strings.js';
+import { EVENT_COLORS, isColorId } from './colors.js';
 
 const DAY_MS = 86400000;
 
@@ -42,7 +43,8 @@ function stripHtml(s) {
  */
 export function toWidgetEvent(g, cal, colors) {
   const allDay = !!(g.start && g.start.date && !g.start.dateTime);
-  const custom = g.colorId && colors && colors.event && colors.event[g.colorId];
+  const colorId = g.colorId ? String(g.colorId) : '';
+  const custom = colorId && (EVENT_COLORS[colorId] || colors?.event?.[colorId]?.background);
   const start = allDay ? g.start.date : g.start?.dateTime;
   const end = allDay ? g.end?.date : g.end?.dateTime;
   if (typeof g.id !== 'string' || typeof start !== 'string' || typeof end !== 'string' ||
@@ -56,7 +58,8 @@ export function toWidgetEvent(g, cal, colors) {
     start,
     end,
     allDay,
-    color: custom ? custom.background : cal.color,
+    color: custom || cal.color,
+    colorId: isColorId(colorId) ? colorId : '',
     note: stripHtml(g.description),
     location: g.location || '',
     canEdit: cal.accessRole === 'owner' || cal.accessRole === 'writer',

@@ -421,6 +421,7 @@ describe('writes', () => {
     expect(await c.create(form)).toEqual(bad);
     expect(await c.create(form, 'NOT-VALID!')).toEqual(bad);
     expect(await c.create([], 'abcdefghij')).toEqual(bad);
+    expect(await c.create({ ...form, colorId: '99' }, 'abcdefghij')).toEqual(bad);
     expect(await c.update(null, form)).toEqual(bad);
     expect(await c.update(ev, 'x')).toEqual(bad);
     expect(await c.update(ev, { ...form, title: 5 })).toEqual(bad);

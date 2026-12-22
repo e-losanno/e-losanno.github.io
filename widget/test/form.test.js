@@ -5,8 +5,8 @@ import { toWidgetEvent } from '../src/shared/events.js';
 
 const TZ = 'Europe/Rome';
 const cal = { id: 'primary', color: '#123456', accessRole: 'owner', summary: 'x', primary: true };
-const timed = { title: 'Dentista', date: '2026-12-10', endDate: '2026-12-10', allDay: false, startTime: '16:00', endTime: '17:00', note: 'porta tessera' };
-const allDay = { title: 'Ferie', date: '2026-12-10', endDate: '2026-12-10', allDay: true, startTime: '09:00', endTime: '10:00', note: '' };
+const timed = { title: 'Dentista', date: '2026-12-10', endDate: '2026-12-10', allDay: false, startTime: '16:00', endTime: '17:00', note: 'porta tessera', colorId: '11' };
+const allDay = { title: 'Ferie', date: '2026-12-10', endDate: '2026-12-10', allDay: true, startTime: '09:00', endTime: '10:00', note: '', colorId: '' };
 
 describe('validateForm', () => {
   it('rejects empty or whitespace title', () => {
@@ -34,7 +34,7 @@ describe('formToGoogleEvent', () => {
   });
   it('timed', () => {
     expect(formToGoogleEvent(timed, TZ)).toEqual({
-      summary: 'Dentista', description: 'porta tessera',
+      summary: 'Dentista', description: 'porta tessera', colorId: '11',
       start: { dateTime: '2026-12-10T16:00:00', timeZone: TZ },
       end: { dateTime: '2026-12-10T17:00:00', timeZone: TZ },
     });
@@ -94,6 +94,11 @@ describe('validation extras', () => {
 describe('formToPatch', () => {
   it('unchanged -> {}', () => expect(formToPatch(timed, { ...timed }, TZ)).toEqual({}));
   it('note only', () => expect(formToPatch(timed, { ...timed, note: 'x' }, TZ)).toEqual({ description: 'x' }));
+  it('colour only; back to the calendar colour is an explicit null', () => {
+    expect(formToPatch(timed, { ...timed, colorId: '5' }, TZ)).toEqual({ colorId: '5' });
+    expect(formToPatch(timed, { ...timed, colorId: '' }, TZ)).toEqual({ colorId: null });
+    expect(formToPatch({ ...timed, colorId: undefined }, { ...timed, colorId: '' }, TZ)).toEqual({}); // events cached by older versions
+  });
   it('title only', () => expect(formToPatch(timed, { ...timed, title: ' Y ' }, TZ)).toEqual({ summary: 'Y' }));
   it('time changed -> start+end only', () => {
     const p = formToPatch(timed, { ...timed, endTime: '18:00' }, TZ);

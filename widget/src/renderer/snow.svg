@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+<g transform="translate(90 46)" stroke="#000" stroke-width="1" stroke-linecap="round"><path d="M0 -4V4" transform="rotate(0)"/><path d="M0 -4V4" transform="rotate(60)"/><path d="M0 -4V4" transform="rotate(120)"/></g>
+<circle cx="26" cy="145" r="1.2"/>
+<circle cx="101" cy="22" r="2.0"/>
+<g transform="translate(62 17)" stroke="#000" stroke-width="1" stroke-linecap="round"><path d="M0 -5V5" transform="rotate(0)"/><path d="M0 -5V5" transform="rotate(60)"/><path d="M0 -5V5" transform="rotate(120)"/></g>
+<circle cx="115" cy="25" r="1.2"/>
+<circle cx="31" cy="149" r="1.6"/>
+<g transform="translate(23 152)" stroke="#000" stroke-width="1" stroke-linecap="round"><path d="M0 -4V4" transform="rotate(0)"/><path d="M0 -4V4" transform="rotate(60)"/><path d="M0 -4V4" transform="rotate(120)"/></g>
+<circle cx="23" cy="109" r="1.2"/>
+<circle cx="64" cy="19" r="2.0"/>
+<g transform="translate(42 82)" stroke="#000" stroke-width="1" stroke-linecap="round"><path d="M0 -4V4" transform="rotate(0)"/><path d="M0 -4V4" transform="rotate(60)"/><path d="M0 -4V4" transform="rotate(120)"/></g>
+<circle cx="146" cy="38" r="2.0"/>
+</svg>

@@ -9,6 +9,7 @@ import { CalendarClient, ForbiddenError } from './gcal.js';
 import { SyncEngine } from './sync.js';
 import { gridRange } from '../shared/month.js';
 import { localDay } from '../shared/events.js';
+import { isColorId } from '../shared/colors.js';
 import S from '../shared/strings.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -24,7 +25,7 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const optional = (v, type) => v === undefined || v === null || typeof v === type;
 const isForm = (f) => isObject(f) && typeof f.title === 'string' && typeof f.date === 'string' &&
   optional(f.endDate, 'string') && optional(f.allDay, 'boolean') && optional(f.startTime, 'string') &&
-  optional(f.endTime, 'string') && optional(f.note, 'string');
+  optional(f.endTime, 'string') && optional(f.note, 'string') && (f.colorId === undefined || isColorId(f.colorId));
 const isEvent = (ev) => isObject(ev) && typeof ev.id === 'string' && ev.id !== '' &&
   typeof ev.calendarId === 'string' && ev.calendarId !== '';
 // Google event ids: base32hex characters, 5 to 1024 long.

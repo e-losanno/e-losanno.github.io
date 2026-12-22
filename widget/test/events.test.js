@@ -7,7 +7,10 @@ const base = { id: 'e1', summary: 'Pranzo', start: { date: '2026-12-04' }, end: 
 
 describe('toWidgetEvent', () => {
   it('uses event color when colorId set, calendar color otherwise', () => {
-    expect(toWidgetEvent({ ...base, colorId: '5' }, cal, colors).color).toBe('#ffaa00');
+    expect(toWidgetEvent({ ...base, colorId: '5' }, cal, colors)).toMatchObject({ color: '#f6bf26', colorId: '5' });
+    expect(toWidgetEvent(base, cal, colors).colorId).toBe('');
+    // An id Google may add one day: shown with the API's colour, never sent back.
+    expect(toWidgetEvent({ ...base, colorId: '12' }, cal, { event: { 12: { background: '#ffaa00' } } })).toMatchObject({ color: '#ffaa00', colorId: '' });
     expect(toWidgetEvent(base, cal, colors).color).toBe('#112233');
   });
   it('defaults the title', () => {
