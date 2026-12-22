@@ -11,8 +11,8 @@ import electronUpdater from 'electron-updater';
 import { createController } from './app-controller.js';
 import { createUpdater } from './updater.js';
 import { createReminders, REMINDER_MODES, toReminderMode } from './reminders.js';
-import { SIZES, MIN_SIZE, resizeAnchored } from './placement.js';
-import { BACKGROUNDS, THEMES, toLook } from '../shared/look.js';
+import { SIZES, MIN_SIZE, resizeAnchored, roomFor, withRoom } from './placement.js';
+import { BACKGROUNDS, THEMES, SIDES, toLook } from '../shared/look.js';
 import S, { fmt } from '../shared/strings.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,6 +21,7 @@ const INDEX = path.join(here, '..', 'renderer', 'index.html');
 const ICON = path.join(here, '..', '..', 'build', 'icon.png');
 
 const SAVE_BOUNDS_DELAY_MS = 500;
+const LIST_CLOSES_IN_MS = 1000;
 const REMINDERS_EVERY_MS = 20_000;
 const KEPT_NOTIFICATIONS = 20;
 const MAX_CREDENTIALS_BYTES = 64 * 1024;
@@ -51,6 +52,9 @@ function run() {
   /** Kept so that a click still works while they sit in the Windows notification centre. */
   const notifications = [];
   let editing = false;
+  /** While the list is open outside the calendar: its room, and the window without and with it. */
+  let popped = null;
+  let onListClosed = null;
   let quitting = false;
 
   /** Secrets on disk only ever go through Windows' user-bound encryption. */
@@ -118,7 +122,7 @@ function run() {
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         if (!win || win.isDestroyed()) return;
-        try { store.setSettings({ bounds: win.getBounds() }); } catch { /* disk issue: not worth bothering the user */ }
+        try { store.setSettings({ bounds: calendarBounds() }); } catch { /* disk issue: not worth bothering the user */ }
       }, SAVE_BOUNDS_DELAY_MS);
     };
     win.on('moved', saveBounds);
@@ -141,6 +145,49 @@ function run() {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
     win.loadFile(INDEX);
+  }
+
+  function calendarBounds() {
+    const b = win.getBounds();
+    return popped ? withRoom(b, popped.room, -1) : b;
+  }
+
+  function planList() {
+    if (popped) return popped.room;
+    const b = win.getBounds();
+    return roomFor(b, look.side, screen.getDisplayMatching(b).workArea);
+  }
+
+  function openList() {
+    const room = popped ? null : planList();
+    if (!room) return;
+    const closed = win.getBounds();
+    win.setBounds(withRoom(closed, room));
+    popped = { room, closed, open: win.getBounds() };
+  }
+
+  function closeList() {
+    if (popped) {
+      const now = win.getBounds();
+      const still = ['x', 'y', 'width', 'height'].every((k) => now[k] === popped.open[k]);
+      // Exactly as it was, unless moved meanwhile: roundings must not add up.
+      const bounds = still ? popped.closed : withRoom(now, popped.room, -1);
+      popped = null;
+      win.setBounds(bounds);
+    }
+    onListClosed?.();
+  }
+
+  /** Before the window changes for another reason. */
+  async function withListClosed() {
+    if (!popped) return;
+    await new Promise((resolve) => {
+      onListClosed = resolve;
+      win.webContents.send('closeList');
+      setTimeout(resolve, LIST_CLOSES_IN_MS);
+    });
+    onListClosed = null;
+    closeList();
   }
 
   async function chooseCredentials() {
@@ -174,6 +221,9 @@ function run() {
     };
     handle('getState', () => controller.getState());
     handle('getLook', () => look);
+    handle('planList', planList);
+    handle('openList', openList);
+    handle('closeList', closeList);
     handle('setEditing', (value) => {
       editing = value === true;
       if (!editing) updater?.editingDone();
@@ -203,8 +253,9 @@ function run() {
 
   const testReminder = () => notify({ title: S.reminderTitle, body: S.reminderTest });
 
-  function setSize(size) {
+  async function setSize(size) {
     if (!win || win.isDestroyed()) return;
+    await withListClosed();
     const from = win.getBounds();
     const bounds = resizeAnchored(from, size, screen.getDisplayMatching(from).workArea);
     win.setBounds(bounds);
@@ -212,8 +263,9 @@ function run() {
     try { store.setSettings({ bounds }); } catch { /* still applied until the next start */ }
   }
 
-  /** @param {{background?: string, theme?: string}} patch */
-  function setLook(patch) {
+  /** @param {{background?: string, theme?: string, side?: string}} patch */
+  async function setLook(patch) {
+    if (patch.side) await withListClosed();
     look = { ...look, ...patch };
     try { store.setSettings(patch); } catch { /* still applied until the next start */ }
     if (win && !win.isDestroyed()) win.webContents.send('look', look);
@@ -234,6 +286,7 @@ function run() {
       },
       { label: S.tray.background, submenu: choices('background', BACKGROUNDS, S.tray.backgrounds) },
       { label: S.tray.theme, submenu: choices('theme', THEMES, S.tray.themes) },
+      { label: S.tray.side, submenu: choices('side', SIDES, S.tray.sides) },
       {
         label: S.tray.reminders,
         submenu: [

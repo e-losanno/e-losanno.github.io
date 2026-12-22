@@ -77,6 +77,7 @@ function installFake(strings) {
     return new Promise((resolve) => setTimeout(() => resolve(r), slow ? queued.__delay : DELAY));
   };
   window.__fake = {
+    room: null, // where the list opens outside the calendar
     calls,
     results,
     strings,
@@ -91,6 +92,10 @@ function installFake(strings) {
     getLook: async () => look,
     onLook: (cb) => { lookListener = cb; },
     onNotice: (cb) => { noticeListener = cb; },
+    planList: async () => window.__fake.room,
+    openList: async () => window.__resize?.(window.__fake.room, 1),
+    closeList: async () => window.__resize?.(window.__fake.room, -1),
+    onCloseList: (cb) => { window.__fake.closeList = cb; },
     setEditing: async (v) => { calls.push({ name: 'setEditing', args: [v] }); },
     setMonth: (year, month0) => call('setMonth', [year, month0], undefined),
     chooseCredentials: () => call('chooseCredentials', [], { ok: true }),
@@ -693,7 +698,7 @@ try {
         ok(rows[0].startsWith(S.today) && rows[0].includes('Dentista'), `first row: ${rows[0]}`);
         await inside(p2.locator('.list .row').last(), 'last upcoming row');
       }
-      await inside(p2.locator('#status'), 'status line');
+      if (height >= 290) await inside(p2.locator('#status'), 'status line');
       await inside(p2.locator('.grid .c').last(), 'last day');
       const bars = p2.locator('.c[data-date="2026-12-15"] .e:visible');
       ok((await bars.count()) >= 1, `no event bars at ${at}`);
@@ -706,7 +711,7 @@ try {
         await p2.locator('.list .toggle').click();
       }
       await p2.locator('#next').click();
-      await p2.locator('.list .toggle').click({ timeout: 500 }).catch(() => {}); // closed again; not there in the smallest
+      if (height >= 290) await p2.locator('.list .toggle').click(); // closed again
       const cut = await p2.locator('#month-title').evaluate((n) => n.scrollWidth > n.clientWidth);
       ok(!cut, `title cut at ${at} with "Oggi" shown`);
       await inside(p2.locator('#add'), 'add button');
@@ -723,6 +728,118 @@ try {
       await p2.screenshot({ path: path.join(OUT, `form-${at}.png`) });
       await ctx2.close();
     }
+  });
+
+  await check('lowest windows: only the arrow below the days; the open list takes their place', async () => {
+    for (const [width, height, theme] of [[240, 260, 'none'], [240, 260, 'christmas'], [460, 380, 'none']]) {
+      const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+      const p2 = await ctx2.newPage();
+      p2.setDefaultTimeout(3000);
+      p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+      await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+      await p2.addInitScript(installFake, S);
+      await p2.goto(`${base}/src/renderer/index.html`);
+      await p2.waitForSelector('.c');
+      await p2.evaluate((t) => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.look({ background: 'clear', theme: t }); }, theme);
+      const at = `${width}x${height} ${theme}`;
+      const toggle = p2.locator('.list .toggle');
+      const box = async (loc, what) => {
+        const b = await loc.boundingBox();
+        ok(b && b.x >= 6 && b.y >= 6 && b.x + b.width <= width - 6 && b.y + b.height <= height - 6, `${what} outside at ${at}: ${JSON.stringify(b)}`);
+        return b;
+      };
+      const arrowBelowDays = async (what) => {
+        const day = await box(p2.locator('.grid .c').last(), `last day, ${what}`);
+        const arrow = await box(toggle, `arrow, ${what}`);
+        ok(arrow.y >= day.y + day.height - 0.5, `arrow over the days at ${at}, ${what}`);
+      };
+      const pic = (name) => p2.screenshot({ path: path.join(OUT, `minimo-${name}-${width}-${theme}.png`) });
+
+      ok(!(await p2.locator('#status').isVisible()), `update time still shown at ${at}`);
+      await arrowBelowDays('December');
+      await pic('chiuso');
+      await toggle.click();
+      ok(!(await p2.locator('.grid').isVisible()) && !(await p2.locator('.dnames').isVisible()), `days still shown at ${at}`);
+      ok((await p2.locator('.list .row').count()) >= 5, `too few rows at ${at}`);
+      await box(toggle, 'arrow of the open list');
+      await box(p2.locator('.list .row').last(), 'last row');
+      await pic('aperto');
+      await toggle.click();
+      await arrowBelowDays('closed again');
+      ok(await p2.locator('.c[data-date="2026-12-15"] .e').first().isVisible(), `events gone after closing at ${at}`);
+
+      await toggle.click();
+      for (let i = 0; i < 5; i++) await p2.locator('#next').click();
+      ok(await p2.locator('.grid').isVisible(), `changing month must show the days at ${at}`);
+      eq(await p2.locator('.grid .c').count(), 42, 'May 2027 has six weeks');
+      await arrowBelowDays('six weeks');
+
+      await p2.evaluate(() => window.__fake.push({ status: 'offline' }));
+      const text = await box(p2.locator('#status'), 'offline message');
+      const arrow = await box(toggle, 'arrow beside the message');
+      ok(arrow.y < text.y + text.height && arrow.y + arrow.height > text.y, `arrow not on the line of the message at ${at}`);
+      await arrowBelowDays('offline');
+      await pic('offline');
+      await p2.evaluate(() => window.__fake.push({ status: 'auth' }));
+      await box(p2.locator('#reauth'), 'sign in again');
+      await ctx2.close();
+    }
+  });
+
+  await check('the list opens on the chosen side; the calendar keeps its size and its layout', async () => {
+    const SIDE = { left: 246, right: 246, top: 190, bottom: 190 };
+    const cases = [[260, 380, 'none'], [460, 600, 'none'], [240, 260, 'christmas']]
+      .flatMap(([w, h, theme]) => Object.keys(SIDE).filter((s) => s !== 'bottom' || h === 260).map((s) => [w, h, theme, s]));
+    await Promise.all([0, 1, 2].map(async (lane) => {
+      for (const [width, height, theme, side] of cases.filter((_, i) => i % 3 === lane)) {
+        const at = `${side} ${width}x${height}`;
+        const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+        const p2 = await ctx2.newPage();
+        p2.setDefaultTimeout(4000);
+        p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+        await p2.exposeFunction('__resize', async (room, sign) => {
+          const v = p2.viewportSize();
+          const key = room.side === 'left' || room.side === 'right' ? 'width' : 'height';
+          await p2.setViewportSize({ ...v, [key]: v[key] + sign * room.size });
+        });
+        await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+        await p2.addInitScript(installFake, S);
+        await p2.goto(`${base}/src/renderer/index.html`);
+        await p2.waitForSelector('.c');
+        await p2.evaluate(([room, t]) => {
+          document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)';
+          window.__fake.room = room;
+          window.__fake.look({ background: 'clear', theme: t, side: room.side });
+        }, [{ side, size: SIDE[side] }, theme]);
+        const look = () => p2.evaluate(() => {
+          const r = document.querySelector('.wid').getBoundingClientRect();
+          return { w: r.width, h: r.height, cls: document.documentElement.className, title: document.querySelector('#month-title').textContent, last: document.querySelector('.grid .c:last-child').getBoundingClientRect().bottom - r.top };
+        });
+        const before = await look();
+        await p2.locator('.toggle').click();
+        await p2.waitForSelector('#out .row');
+        eq(await look(), before, `calendar with the list open, ${at}`);
+        ok(await p2.locator('.grid').isVisible(), `days hidden, ${at}`);
+        const v = p2.viewportSize();
+        const w = await p2.locator('.wid').boundingBox();
+        const o = await p2.locator('#out').boundingBox();
+        ok(o.x >= 6 && o.y >= 6 && o.x + o.width <= v.width - 5.5 && o.y + o.height <= v.height - 5.5, `list outside the window, ${at}: ${JSON.stringify(o)}`);
+        ok({ left: o.x + o.width <= w.x, right: o.x >= w.x + w.width, top: o.y + o.height <= w.y, bottom: o.y >= w.y + w.height }[side], `list over the calendar, ${at}: ${JSON.stringify([o, w])}`);
+        ok((await p2.locator('#out .row').count()) >= 6, `few rows, ${at}`);
+        const lastRow = await p2.locator('#out .row').last().boundingBox();
+        ok(lastRow.y + lastRow.height <= o.y + o.height, `last row cut, ${at}`);
+        await p2.screenshot({ path: path.join(OUT, `lato-${side}-${width}.png`) });
+        await p2.locator('#out .row').first().click();
+        const pop = await p2.locator('.pop').boundingBox();
+        ok(pop.x >= w.x - 0.5 && pop.x + pop.width <= w.x + w.width + 0.5 && pop.y >= w.y - 0.5 && pop.y + pop.height <= w.y + w.height + 0.5, `card outside the calendar, ${at}: ${JSON.stringify(pop)}`);
+        await p2.keyboard.press('Escape');
+        await p2.locator('.toggle').click();
+        await p2.waitForFunction(() => !('out' in document.documentElement.dataset));
+        ok(await p2.locator('#out').isHidden(), `list still there, ${at}`);
+        eq([p2.viewportSize(), await look()], [{ width, height }, before], `closed, ${at}`);
+        await ctx2.close();
+      }
+    }));
   });
 
   await check('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {

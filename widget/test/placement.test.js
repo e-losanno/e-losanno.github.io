@@ -1,5 +1,5 @@
-import { test, expect } from 'vitest';
-import { SIZES, MIN_SIZE, resizeAnchored } from '../src/main/placement.js';
+import { describe, test, expect } from 'vitest';
+import { SIZES, MIN_SIZE, resizeAnchored, roomFor, withRoom } from '../src/main/placement.js';
 import S from '../src/shared/strings.js';
 
 const area = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -31,4 +31,30 @@ test('growing never leaves the work area, on a second display too', () => {
   expect(r).toEqual({ x: -1275, y: 120, ...SIZES.large });
   const tiny = resizeAnchored({ x: 0, y: 0, width: 260, height: 300 }, SIZES.large, { x: 0, y: 0, width: 400, height: 500 });
   expect(tiny).toMatchObject({ x: 0, y: 0 });
+});
+
+describe('room for the list', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  const small = { x: 800, y: 300, width: 260, height: 380 };
+  test('below stays in the window, unless it is too low', () => {
+    expect(roomFor(small, 'bottom', area)).toBeNull();
+    expect(roomFor({ ...small, height: 260 }, 'bottom', area)).toMatchObject({ side: 'bottom' });
+  });
+  test('the chosen side, or the opposite at the edge of the screen, or none', () => {
+    for (const side of ['left', 'right', 'top']) expect(roomFor(small, side, area).side).toBe(side);
+    expect(roomFor({ ...small, x: 1650 }, 'right', area).side).toBe('left');
+    expect(roomFor({ ...small, x: 10 }, 'left', area).side).toBe('right');
+    expect(roomFor({ ...small, y: 20 }, 'top', area).side).toBe('bottom');
+    expect(roomFor({ ...small, y: 780, height: 260 }, 'bottom', area).side).toBe('top');
+    expect(roomFor({ x: 100, y: 0, width: 460, height: 600 }, 'right', { x: 0, y: 0, width: 700, height: 700 })).toBeNull();
+    expect(roomFor({ ...small, x: -300 }, 'right', { x: -1920, y: 0, width: 1920, height: 1040 }).side).toBe('left'); // second screen
+  });
+  test('the calendar stays where it is, and the window comes back', () => {
+    for (const side of ['left', 'right', 'top', 'bottom']) {
+      const open = withRoom(small, { side, size: 200 });
+      expect(withRoom(open, { side, size: 200 }, -1)).toEqual(small);
+      expect([open.x, open.y]).toEqual([side === 'left' ? 600 : 800, side === 'top' ? 100 : 300]);
+      expect(open.width * open.height).toBeGreaterThan(small.width * small.height);
+    }
+  });
 });

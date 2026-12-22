@@ -3,7 +3,7 @@
 import S, { fmt } from '../shared/strings.js';
 import { buildMonthGrid, nextEvents } from '../shared/month.js';
 import { validateForm, eventToForm } from '../shared/form.js';
-import { toLook } from '../shared/look.js';
+import { toLook, isSmall, isLow, SIDES } from '../shared/look.js';
 import { COLOR_CHOICES, EVENT_COLORS } from '../shared/colors.js';
 import { REPEATS } from '../shared/recurrence.js';
 import { newEventId, localDay, eventDays } from '../shared/events.js';
@@ -16,8 +16,8 @@ const NOTICE_MS = 12_000;
 const HIDE_LIST_MS = 8_000;
 const UPCOMING_ROWS = 3;
 const UPCOMING_ROWS_SMALL = 8; // as many of these as fit
-/** Small window: day numbers with event bars, and the list below. Same limit as in styles.css. */
-const small = window.matchMedia('(max-width: 379px)');
+const UPCOMING_ROWS_OUT = 14; // the same, beside the calendar
+const WINDOW_MARGIN = 6; // around the calendar, see .wid
 const GATES = new Set(['setup', 'signin']);
 const DEFAULT_COLOR = '#0a5cff';
 
@@ -39,7 +39,18 @@ let notice = '';
 let noticeTimer = null;
 let editingTold = false;
 /** The coming events are private: shown on request, hidden again when the mouse leaves. */
-let listOpen = false;
+let listOpen = false; // as asked for
+let listShown = false; // as it is
+let listJob = Promise.resolve();
+let side = 'bottom';
+/** Room the window has for the list outside the calendar: {side, size}, or null. */
+let room = null;
+/** The window is getting or losing that room. */
+let moving = false;
+/** Size of the calendar: the window without the room. */
+let cal = { width: window.innerWidth, height: window.innerHeight };
+let small = false;
+let low = false;
 let hideListTimer = null;
 
 // --- small helpers ---
@@ -163,8 +174,8 @@ function render() {
 
 function renderHeader() {
   const name = S.months[view.month0];
-  $('month-title').textContent = `${small.matches ? name.slice(0, 3) : name} ${view.year}`;
-  $('add').textContent = small.matches ? '+' : S.addEvent;
+  $('month-title').textContent = `${small ? name.slice(0, 3) : name} ${view.year}`;
+  $('add').textContent = small ? '+' : S.addEvent;
   const cur = monthOf(today());
   $('today').hidden = cur.year === view.year && cur.month0 === view.month0;
 }
@@ -198,7 +209,7 @@ function cellNode(c) {
   }
   node.addEventListener('click', () => {
     // The bars of a small window are too thin to click: the day opens its list.
-    if (small.matches && c.events.length) openView(dayListView(c.date, c.events));
+    if (small && c.events.length) openView(dayListView(c.date, c.events));
     else if (writable() && !busy) openView(formView({ date: c.date }), true);
   });
   return node;
@@ -223,43 +234,113 @@ function fitCell(node) {
 
 function renderUpcoming() {
   const list = $('upcoming');
-  while (list.children.length > 1) list.lastChild.remove(); // all but the title
-  list.classList.toggle('open', listOpen);
+  const out = $('out');
+  const shown = listShown && !moving;
+  while (list.children.length > 1) list.lastChild.remove(); // all but the arrow
+  out.replaceChildren();
+  out.hidden = !(shown && room);
+  list.classList.toggle('open', shown && !room);
   const toggle = $('upcoming-toggle');
-  toggle.setAttribute('aria-expanded', String(listOpen));
-  toggle.title = listOpen ? S.hideUpcoming : S.showUpcoming;
+  toggle.setAttribute('aria-expanded', String(listShown));
+  toggle.title = listShown ? S.hideUpcoming : S.showUpcoming;
   toggle.setAttribute('aria-label', toggle.title);
-  if (!listOpen) return;
+  if (!shown) return;
+  const box = room ? out : list;
+  const compact = small || !!room;
   const t = today();
-  const evs = nextEvents(state.events, Date.now(), small.matches ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
+  const evs = nextEvents(state.events, Date.now(), room ? UPCOMING_ROWS_OUT : small || low ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
   if (!evs.length) {
-    list.append(el('div', { cls: 'empty', text: S.noUpcoming }));
+    box.append(el('div', { cls: 'empty', text: S.noUpcoming }));
     return;
   }
-  list.append(...evs.map((ev) => {
+  const rows = evs.map((ev) => {
     const first = eventDays(ev, tz)[0];
     const day = first < t ? t : first;
     const time = rowTime(ev, day);
-    const left = small.matches && day === t ? S.today : shortDay(day);
+    const left = compact && day === t ? S.today : shortDay(day);
     return eventRow(ev, left, time ? `${time} · ${ev.title}` : ev.title);
-  }));
-  if (!small.matches) return;
-  while (list.children.length > 2 && list.scrollHeight > list.clientHeight + 0.5) list.lastChild.remove();
+  });
+  box.append(...rows);
+  if (!compact && !low) return;
+  while (rows.length > 1 && box.scrollHeight > box.clientHeight + 0.5) rows.pop().remove();
 }
 
 /** The snow of the Christmas theme ends with the calendar, or with the list when it is open. */
 function fitSnow() {
-  const end = (listOpen ? $('upcoming') : $('grid')).getBoundingClientRect().bottom;
+  const end = $(listShown && !moving && !room ? 'upcoming' : 'grid').getBoundingClientRect().bottom;
   $('widget').style.setProperty('--snow-height', `${Math.ceil(end - $('widget').getBoundingClientRect().top)}px`);
+}
+
+/** Layout by the size of the calendar, which does not change while the window makes room for the list. */
+function measure() {
+  if (!moving) {
+    cal = { width: window.innerWidth, height: window.innerHeight };
+    if (room) cal[across(room.side)] -= room.size;
+  }
+  small = isSmall(cal);
+  low = isLow(cal);
+  const root = document.documentElement;
+  root.classList.toggle('narrow', cal.width <= 420);
+  root.classList.toggle('small', small);
+  root.classList.toggle('low', low);
+  if (room) root.dataset.out = room.side;
+  else delete root.dataset.out;
+  root.style.setProperty('--cal-w', `${cal.width - 2 * WINDOW_MARGIN}px`);
+  root.style.setProperty('--cal-h', `${cal.height - 2 * WINDOW_MARGIN}px`);
+  root.style.setProperty('--room', `${room ? room.size : 0}px`);
+}
+
+const across = (s) => (s === 'left' || s === 'right' ? 'width' : 'height');
+
+function redraw() {
+  measure();
+  renderHeader();
+  renderUpcoming();
+  renderGrid(); // the days get more or less room
+  fitSnow();
+  syncWriteButtons();
+}
+
+/** Waits for the window to get that size. @returns {Promise<boolean>} */
+async function windowIs({ width, height }) {
+  const near = () => Math.abs(window.innerWidth - width) <= 2 && Math.abs(window.innerHeight - height) <= 2;
+  for (let i = 0; i < 40 && !near(); i++) await new Promise((r) => { setTimeout(r, 16); });
+  return near();
 }
 
 function openList(open) {
   clearTimeout(hideListTimer);
-  if (listOpen === open) return;
   listOpen = open;
-  renderUpcoming();
-  renderGrid(); // the days get more or less room
-  syncWriteButtons();
+  listJob = listJob.then(syncList);
+}
+
+/** One at a time: opens or closes the list, in the window or outside the calendar. */
+async function syncList() {
+  if (listShown === listOpen) return;
+  listShown = listOpen;
+  if (listShown) {
+    const plan = side === 'bottom' && !low ? null : await call(() => api.planList());
+    if (SIDES.includes(plan?.side) && plan.size > 0) {
+      room = { side: plan.side, size: plan.size };
+      moving = true;
+      measure(); // holds the calendar where it is
+      await call(() => api.openList());
+      const grown = await windowIs({ ...cal, [across(room.side)]: cal[across(room.side)] + room.size });
+      if (!grown) {
+        await call(() => api.closeList());
+        room = null;
+      }
+      moving = false;
+    }
+  } else if (room) {
+    moving = true;
+    renderUpcoming();
+    await call(() => api.closeList());
+    await windowIs(cal);
+    room = null;
+    moving = false;
+  }
+  redraw();
 }
 
 /** HH:MM, with the day in front when it is not today. */
@@ -271,6 +352,7 @@ function stamp(ms) {
 function renderStatus() {
   const bar = $('status');
   const { status, lastSync } = state;
+  bar.classList.toggle('plain', status === 'ok' && !notice); // only the time of the last update
   if (notice) {
     bar.replaceChildren(el('span', { cls: 'notice', text: notice }));
     return;
@@ -320,6 +402,7 @@ async function call(fn) {
 
 function goToMonth(year, month0) {
   view = { year, month0 };
+  if (low && !room) openList(false); // it covers the days
   renderHeader();
   renderGrid();
   syncWriteButtons();
@@ -732,6 +815,7 @@ function init() {
   $('today').addEventListener('click', () => { const t = monthOf(today()); goToMonth(t.year, t.month0); });
   $('upcoming').setAttribute('aria-label', S.upcoming);
   $('upcoming-toggle').addEventListener('click', () => openList(!listOpen));
+  api.onCloseList(() => openList(false));
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(hideListTimer);
     hideListTimer = setTimeout(() => openList(false), HIDE_LIST_MS);
@@ -745,7 +829,7 @@ function init() {
   window.addEventListener('resize', () => {
     if (pending) return;
     pending = true;
-    requestAnimationFrame(() => { pending = false; renderHeader(); renderGrid(); renderUpcoming(); syncWriteButtons(); });
+    requestAnimationFrame(() => { pending = false; if (!moving) redraw(); });
   });
   // Midnight and the upcoming list move on even when no new state arrives.
   let current = monthOf(today());
@@ -769,10 +853,14 @@ function showNotice(text) {
 
 async function start() {
   if (!api) return;
+  measure();
   init();
   const setLook = (l) => {
-    const { background, theme } = toLook(l);
+    const { background, theme, side: to } = toLook(l);
     document.documentElement.dataset.bg = background;
+    document.documentElement.dataset.side = to;
+    if (side !== to) openList(false);
+    side = to;
     if (document.documentElement.dataset.theme === theme) return;
     document.documentElement.dataset.theme = theme;
     renderGrid(); // the decorations take a little room

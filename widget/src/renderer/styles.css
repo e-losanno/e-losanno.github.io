@@ -63,9 +63,9 @@ button:disabled { cursor: default; opacity: .45; }
 }
 
 /* Background chosen from the tray: "solid" is the panel above. */
-[data-bg=light] .wid { background: rgba(255, 255, 255, .55); }
+[data-bg=light] :is(.wid, .out) { background: rgba(255, 255, 255, .55); }
 
-[data-bg=clear] .wid {
+[data-bg=clear] :is(.wid, .out) {
   --ink: #fff;
   --mute: rgba(255, 255, 255, .88);
   --line: rgba(255, 255, 255, .35);
@@ -141,7 +141,9 @@ button:disabled { cursor: default; opacity: .45; }
 .wid.gated .nav { visibility: hidden; }
 
 /* Narrow window: keep "Settembre 2027" and all four buttons on one line. */
-@media (max-width: 420px) {
+/* The layouts by size are classes set by app.js: the window gets wider while the
+   list is open outside the calendar, and the calendar must not change. */
+:where(.narrow) {
   .whead { gap: 6px; }
   .whead h1 { font-size: 16px; }
   .nav { gap: 3px; }
@@ -262,9 +264,17 @@ button:disabled { cursor: default; opacity: .45; }
 }
 
 .toggle[aria-expanded=true]::before { transform: translateY(2px) rotate(-135deg); }
+
+/* The arrow points to where the list opens, and back. */
+[data-side=top] .toggle::before { transform: translateY(2px) rotate(-135deg); }
+[data-side=top] .toggle[aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
+[data-side=right] .toggle { justify-items: end; padding-right: 6px; }
+[data-side=left] .toggle { justify-items: start; padding-left: 6px; }
+[data-side=right] .toggle::before, [data-side=left] .toggle[aria-expanded=true]::before { transform: rotate(-45deg); }
+[data-side=left] .toggle::before, [data-side=right] .toggle[aria-expanded=true]::before { transform: rotate(135deg); }
 .toggle:hover { color: var(--ink); background: var(--chip); }
 
-.list .empty { color: var(--mute); font-size: 13px; line-height: 18px; }
+:is(.list, .out) .empty { color: var(--mute); font-size: 13px; line-height: 18px; }
 
 .row {
   display: grid;
@@ -287,6 +297,36 @@ button:disabled { cursor: default; opacity: .45; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* --- the list outside the calendar, in the room the window gets for it. The
+   calendar keeps its size and its place on the screen. --- */
+.out {
+  position: fixed;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  max-height: calc(100% - 12px);
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, .9);
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .22), 0 0 0 1px rgba(0, 0, 0, .06);
+  overflow: hidden;
+}
+
+[data-bg=clear] .out { background: rgba(17, 20, 24, .45); }
+.out .row { gap: 8px; position: relative; }
+.out .row .d { min-width: 44px; }
+
+[data-out=left] .wid, .small[data-out=left] .overlay { left: auto; width: var(--cal-w); }
+[data-out=right] .wid, .small[data-out=right] .overlay { right: auto; width: var(--cal-w); }
+[data-out=top] .wid, .small[data-out=top] .overlay { top: auto; height: var(--cal-h); }
+[data-out=bottom] .wid, .small[data-out=bottom] .overlay { bottom: auto; height: var(--cal-h); }
+
+[data-out=left] .out { left: 6px; top: 6px; width: calc(var(--room) - 6px); }
+[data-out=right] .out { right: 6px; top: 6px; width: calc(var(--room) - 6px); }
+[data-out=top] .out, [data-out=bottom] .out { left: 6px; right: 6px; max-height: calc(var(--room) - 6px); }
+[data-out=top] .out { bottom: calc(var(--cal-h) + 12px); }
+[data-out=bottom] .out { top: calc(var(--cal-h) + 12px); }
 
 /* --- status line --- */
 .status {
@@ -502,15 +542,10 @@ button:disabled { cursor: default; opacity: .45; }
   white-space: normal;
 }
 
-/* --- low window: the days need the room --- */
-@media (min-width: 380px) and (max-height: 419px) {
-  .list { display: none; }
-}
-
 /* --- small window (tray: Dimensione > Piccolo), after Rainlendar: plain day
    numbers with thin event bars, and the coming events in a box below.
-   Keep the width in step with app.js. --- */
-@media (max-width: 379px) {
+   Sizes in shared/look.js. --- */
+:where(.small) {
   .wid { padding: 8px 10px; }
   .whead { margin-bottom: 4px; }
   .whead h1 { font-size: 15px; }
@@ -554,21 +589,31 @@ button:disabled { cursor: default; opacity: .45; }
   .event-form .two { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 
-@media (max-width: 379px) and (max-height: 289px) {
-  .list { display: none; }
+/* --- low window: only the arrow under the days, and the open list takes their
+   place when it cannot open below. The status line shows only when it has
+   something to say. --- */
+:where(.low) {
+  .status.plain { display: none; }
+  .body:has(> .list.open) > :is(.dnames, .grid) { display: none; }
+  .list.open { flex: 0 1 auto; align-content: start; min-height: 0; margin-top: 0; overflow: hidden; }
+
+  /* With a message, the arrow sits at the end of its line. */
+  .status:not(.plain) { padding-right: 32px; }
+  .body:has(> .status:not(.plain)) > .list:not(.open) { order: 1; align-self: flex-end; width: 28px; margin-top: -16px; }
 }
 
 /* --- Christmas theme (menu: Tema > Natale): still pictures, nothing moves,
    so it costs nothing while the widget sits on the desktop. --- */
-[data-theme=christmas] .wid {
+[data-theme=christmas] :is(.wid, .out) {
   --today: #b3261e;
   --snow: rgba(96, 140, 190, .3);
-  padding-top: 20px;
 }
 
-[data-theme=christmas][data-bg=clear] .wid { --today: #ffd479; --snow: rgba(255, 255, 255, .42); }
+[data-theme=christmas] .wid { padding-top: 20px; }
 
-[data-theme=christmas] .wid::before,
+[data-theme=christmas][data-bg=clear] :is(.wid, .out) { --today: #ffd479; --snow: rgba(255, 255, 255, .42); }
+
+[data-theme=christmas] :is(.wid, .out)::before,
 [data-theme=christmas] .wid::after {
   content: "";
   position: absolute;
@@ -578,7 +623,7 @@ button:disabled { cursor: default; opacity: .45; }
 }
 
 /* It snows on the calendar and on the open list, not on the empty desktop below (see app.js). */
-[data-theme=christmas] .wid::before { height: var(--snow-height, 100%); background: var(--snow); mask: url("snow.svg") 0 0 / 160px 160px; }
+[data-theme=christmas] :is(.wid, .out)::before { height: var(--snow-height, 100%); background: var(--snow); mask: url("snow.svg") 0 0 / 160px 160px; }
 [data-theme=christmas] .wid::after { height: 16px; background: url("garland.svg") 0 0 / 96px 16px repeat-x; }
 [data-theme=christmas] .whead, [data-theme=christmas] .body { z-index: 1; position: relative; }
 [data-theme=christmas] .nav .add, [data-theme=christmas] .btn.ok { background: #b3261e; }
@@ -586,7 +631,5 @@ button:disabled { cursor: default; opacity: .45; }
 [data-theme=christmas] .c[data-date$="-12-25"] { position: relative; }
 [data-theme=christmas] .c[data-date$="-12-25"] .n::after { content: " 🎄"; font-size: 11px; font-weight: 400; }
 
-@media (max-width: 379px) {
-  [data-theme=christmas] .wid { padding-top: 17px; }
-  [data-theme=christmas] .c[data-date$="-12-25"] .n::after { position: absolute; top: 0; right: 0; content: "🎄"; font-size: 8px; line-height: 10px; }
-}
+[data-theme=christmas]:where(.small) .wid { padding-top: 17px; }
+[data-theme=christmas]:where(.small) .c[data-date$="-12-25"] .n::after { position: absolute; top: 0; right: 0; content: "🎄"; font-size: 8px; line-height: 10px; }

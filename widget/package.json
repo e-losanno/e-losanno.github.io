@@ -1,6 +1,6 @@
 {
   "name": "widget-calendario",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Widget calendario per Windows",
   "author": "e-losanno",
   "private": true,
@@ -9,6 +9,7 @@
   "scripts": {
     "test": "vitest run",
     "test:ui": "node test/renderer.spec.js",
+    "test:window": "node test/window.spec.js",
     "start": "electron .",
     "build:win": "electron-builder --win"
   },

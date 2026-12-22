@@ -17,6 +17,14 @@ contextBridge.exposeInMainWorld('calendarApi', {
     if (typeof cb !== 'function') return;
     ipcRenderer.on('notice', (_event, text) => cb(text));
   },
+  /** Where the list would open outside the calendar, or null for inside. */
+  planList: () => ipcRenderer.invoke('planList'),
+  openList: () => ipcRenderer.invoke('openList'),
+  closeList: () => ipcRenderer.invoke('closeList'),
+  onCloseList: (cb) => {
+    if (typeof cb !== 'function') return;
+    ipcRenderer.on('closeList', () => cb());
+  },
   setEditing: (editing) => ipcRenderer.invoke('setEditing', editing),
   setMonth: (year, month0) => ipcRenderer.invoke('setMonth', year, month0),
   chooseCredentials: () => ipcRenderer.invoke('chooseCredentials'),

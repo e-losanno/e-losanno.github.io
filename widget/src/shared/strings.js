@@ -101,6 +101,8 @@ const S = {
     backgrounds: { clear: 'Trasparente', light: 'Semitrasparente', solid: 'Bianco' },
     theme: 'Tema',
     themes: { none: 'Normale', christmas: 'Natale' },
+    side: 'Apri gli eventi',
+    sides: { bottom: 'Sotto', top: 'Sopra', right: 'A destra', left: 'A sinistra' },
     reminders: 'Avvisi',
     reminderModes: { private: "Senza il nome dell'evento", named: "Con il nome dell'evento", off: 'Spenti' },
     testReminder: 'Prova un avviso',
