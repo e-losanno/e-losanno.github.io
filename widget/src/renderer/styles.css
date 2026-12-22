@@ -331,6 +331,7 @@ button.tasks-title:hover { text-decoration: underline; }
 .pin { --icon: url("pin.svg"); }
 .pin.off::before { transform: rotate(45deg); }
 .trash { --icon: url("trash.svg"); }
+.note-new { --icon: url("note-new.svg"); }
 .task { display: flex; align-items: center; gap: 8px; position: relative; }
 
 .task .tick {

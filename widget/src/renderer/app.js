@@ -483,8 +483,9 @@ function shownTasks() {
 function tasksSection(box, max) {
   const { items, error } = state.tasks;
   const text = items.length ? fmt(S.tasks.count, { n: items.length }) : S.tasks.title;
-  const add = writeAction(button('+', 'tool', () => openView(taskFormView()), { 'aria-label': S.tasks.add }));
+  const add = writeAction(button('+', 'tool', () => openView(taskFormView()), { title: S.tasks.add, 'aria-label': S.tasks.add }));
   add.id = 'task-add';
+  const note = button('', 'tool icon note-new', () => call(() => api.newNote()), { title: S.notes.add, 'aria-label': S.notes.add });
   const label = FREE ? S.tasks.attach : S.tasks.detach;
   const pin = button('', `tool icon pin${FREE ? '' : ' off'}`, () => {
     if (FREE) { call(() => api.attachTasks()); return; }
@@ -496,7 +497,7 @@ function tasksSection(box, max) {
       { 'data-side': 'bottom', 'aria-expanded': String(!folded), title: folded ? S.notes.unfold : S.notes.fold, 'aria-label': folded ? S.notes.unfold : S.notes.fold }),
     el('span', { cls: 'tasks-title', text })] // the window is moved from here
     : [button(text, 'tasks-title', () => openView(taskListView()), { title: S.tasks.all })];
-  const paper = el('div', { cls: 'paper' }, el('div', { cls: 'tasks-head' }, ...head, pin, add));
+  const paper = el('div', { cls: 'paper' }, el('div', { cls: 'tasks-head' }, ...head, note, pin, add));
   const list = FREE ? el('div', { cls: 'rows' }) : paper;
   if (FREE) paper.append(list);
   box.append(paper);

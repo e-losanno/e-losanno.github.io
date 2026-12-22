@@ -241,6 +241,21 @@ try {
   await settle();
   if (!sameBounds(await bounds(), middle)) problem(`after the double click: ${JSON.stringify(await bounds())}`);
 
+  const newNote = async (ask) => {
+    const next = app.waitForEvent('window');
+    await ask();
+    const p = await next;
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => document.querySelector('#fold')?.title);
+    await settle();
+    return p;
+  };
+  /** One more note, thrown away empty: it closes at once, maybe before the click has ended. */
+  const tryNote = async (ask) => {
+    const p = await newNote(ask);
+    const closed = p.waitForEvent('close');
+    await Promise.all([closed, p.locator('#remove').click().catch((e) => { if (!p.isClosed()) throw e; })]);
+  };
   // Detached from the calendar: a window of its own, on the same spot, that stays where it is put.
   const list = { items: [1, 2, 3].map((i) => ({ id: `t${i}`, listId: 'L', title: `Cosa ${i}`, due: '', note: '' })), error: '' };
   const windowOf = async (p) => {
@@ -249,6 +264,7 @@ try {
   };
   await page.locator('#todo-toggle').click();
   await settle();
+  await tryNote(() => page.locator('#todo .note-new').click());
   const [at, w0] = [await page.locator('#todo').boundingBox(), await bounds()];
   const opening = app.waitForEvent('window');
   await page.locator('#todo .pin').click();
@@ -277,6 +293,7 @@ try {
   if (!sameBounds(open, { ...away, height: spot.height })) problem(`open again: ${JSON.stringify(open)}`);
   console.log(`  detached: ${JSON.stringify(spot)}, folded ${low}, moved ${JSON.stringify(open)}`);
   await todo.screenshot({ path: path.join(OUT, 'finestra-staccata.png') });
+  await tryNote(() => todo.locator('.note-new').click());
   const gone = todo.waitForEvent('close');
   await todo.locator('.pin').click();
   await gone;
@@ -287,15 +304,6 @@ try {
   if (!sameBounds(await bounds(), middle)) problem(`put back, closed: ${JSON.stringify(await bounds())}`);
 
   // A written note: from the menu, saved by itself, and one more from its "+".
-  const newNote = async (ask) => {
-    const next = app.waitForEvent('window');
-    await ask();
-    const p = await next;
-    p.setDefaultTimeout(5000);
-    await p.waitForFunction(() => document.querySelector('#fold')?.title);
-    await settle();
-    return p;
-  };
   const note = await newNote(() => pick(S.tray.postits, S.tray.newNote));
   await note.locator('#text').fill('Codice cancello\n4471');
   const noteWindow = await windowOf(note);

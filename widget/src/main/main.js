@@ -383,7 +383,7 @@ function run() {
     handleNote('writeNote', (key, text) => controller.writeNote(key, text));
     handleNote('colorNote', (key, color) => { if (NOTES.includes(color) && color !== 'none') postits.save(key, { color }); });
     handleNote('removeNote', (key) => controller.removeNote(key));
-    handleNote('newNote', newNote);
+    ipcMain.handle('newNote', answer(() => true, () => { newNote(); })); // from a note, or from the to-do list
     handleNote('openNote', (key) => controller.openNote(key));
     handleNote('sendNote', (key, to) => controller.sendNote(key, to));
     ipcMain.handle('getPeople', answer(() => true, () => controller.getPeople()));

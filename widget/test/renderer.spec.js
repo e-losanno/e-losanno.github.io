@@ -1342,6 +1342,8 @@ try {
       await p2.waitForSelector('#todo .task');
       ok(await p2.locator('.row').first().isVisible(), `${at}: both again`);
       const box = await p2.locator('#todo').boundingBox();
+      await p2.locator('#todo .note-new').click();
+      eq((await p2.evaluate(() => window.__fake.callsOf('newNote'))).length, 1, `${at}: a new sticky note from the to-do list`);
       await p2.locator('#todo .pin').click();
       const [rect] = (await p2.evaluate(() => window.__fake.callsOf('detachTasks')))[0].args;
       eq([rect.x, rect.y, rect.width, rect.height].map(Math.round), [box.x, box.y, box.width, box.height].map(Math.round), `${at}: detached from where it is`);
@@ -1385,6 +1387,8 @@ try {
       eq((await p2.evaluate(() => window.__fake.callsOf('foldPostit'))).at(-1).args[0], false, `${at}: open again`);
       await p2.setViewportSize({ width, height });
       ok(await p2.locator('.task').first().isVisible(), `${at}: open`);
+      await p2.locator('.note-new').click();
+      eq((await p2.evaluate(() => window.__fake.callsOf('newNote'))).length, 1, 'free list: a new sticky note');
       await p2.locator('.pin').click();
       eq((await p2.evaluate(() => window.__fake.callsOf('attachTasks'))).length, 1, `${at}: put back`);
       await ctx2.close();
