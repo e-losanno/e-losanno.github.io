@@ -16,7 +16,8 @@ const READ_NOTICE_MS = 2500;
  * @param {{getSettings: () => object, setSettings: (patch: object) => void}} deps.store
  * @param {string} deps.currentVersion
  * @param {(text: string) => void} deps.notify shows a line in the widget
- * @param {() => boolean} deps.canInstall false while the user is writing an event
+ * @param {(asked: boolean) => boolean} deps.canInstall false while something is being written;
+ *   when the user asked for the update, only what would be lost counts
  */
 export function createUpdater({ updater, store, currentVersion, notify, canInstall }) {
   updater.autoDownload = true;
@@ -29,6 +30,8 @@ export function createUpdater({ updater, store, currentVersion, notify, canInsta
   let ready = null; // version
   let installAtStart = null;
   let wantInstall = false;
+  let installing = false;
+  let fallback = null; // version already here, for when a newer one cannot be looked for
   let lastCheck = 0; // last one that got an answer
   let timer = null;
 
@@ -37,6 +40,13 @@ export function createUpdater({ updater, store, currentVersion, notify, canInsta
 
   function failed() {
     downloading = null;
+    if (fallback) {
+      ready = fallback;
+      fallback = null;
+      install();
+      return;
+    }
+    if (installing) return; // the same failure, told twice
     tell(S.update.failed);
     asked = false;
   }
@@ -55,14 +65,17 @@ export function createUpdater({ updater, store, currentVersion, notify, canInsta
   }
 
   function install() {
+    if (installing) return;
     wantInstall = true;
-    if (!canInstall()) {
+    if (!canInstall(asked)) {
       tell(S.update.afterForm);
       return;
     }
     notify(fmt(S.update.installing, { v: ready }));
+    installing = true;
     setTimeout(() => {
-      if (!canInstall()) {
+      installing = false;
+      if (!canInstall(asked)) {
         tell(S.update.afterForm);
         return;
       }
@@ -74,13 +87,14 @@ export function createUpdater({ updater, store, currentVersion, notify, canInsta
 
   updater.on('update-available', ({ version }) => {
     downloading = version;
-    ready = null; // back at once when this version is already on disk
+    ready = fallback = null; // back at once when this version is already on disk
     tell(fmt(S.update.downloading, { v: version, p: 0 }));
   });
   updater.on('download-progress', ({ percent }) => {
     tell(fmt(S.update.downloading, { v: downloading, p: Math.floor(percent) }));
   });
   updater.on('update-not-available', () => {
+    fallback = null;
     tell(fmt(S.update.none, { v: currentVersion }));
     asked = false;
   });
@@ -113,9 +127,10 @@ export function createUpdater({ updater, store, currentVersion, notify, canInsta
     /** From the tray menu: tells what happens and installs as soon as possible. */
     checkNow() {
       asked = true;
-      if (ready) install();
-      else if (downloading) tell(fmt(S.update.downloading, { v: downloading, p: 0 }));
+      if (installing) return;
+      if (downloading) tell(fmt(S.update.downloading, { v: downloading, p: 0 }));
       else {
+        fallback = ready; // a newer one may have come out meanwhile
         notify(S.update.checking);
         check();
       }

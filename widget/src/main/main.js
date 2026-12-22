@@ -60,8 +60,8 @@ function run() {
   let updater = null;
   /** Kept so that a click still works while they sit in the Windows notification centre. */
   const notifications = [];
-  /** Pages with something being written: an app update waits for them. */
-  const editing = new Set();
+  /** Pages with something being written, and whether it saves itself: an app update waits for them. @type {Map<number, boolean>} */
+  const editing = new Map();
   /** @type {PostitWindows|null} the to-do list when it is free on the desktop, and the notes */
   let postits = null;
   /** Where the events and the to-do list go, as last asked by the page. */
@@ -211,7 +211,8 @@ function run() {
   }
 
   function setEditing(webContents, value) {
-    if (value) editing.add(webContents.id);
+    const key = postits?.keyOf(webContents);
+    if (value) editing.set(webContents.id, !!key && key !== TODO); // a written note is saved at every letter
     else if (editing.delete(webContents.id) && !editing.size) updater?.editingDone();
   }
 
@@ -539,7 +540,7 @@ function run() {
         store,
         currentVersion: app.getVersion(),
         notify: tell,
-        canInstall: () => !editing.size,
+        canInstall: (asked) => (asked ? ![...editing.values()].includes(false) : !editing.size),
       });
       // Once the widget is drawn, so that it can say what is going on.
       win.webContents.once('did-finish-load', () => updater.start());

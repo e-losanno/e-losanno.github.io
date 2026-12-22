@@ -3,19 +3,19 @@ import { EventEmitter } from 'node:events';
 import { createUpdater } from '../src/main/updater.js';
 import S, { fmt } from '../src/shared/strings.js';
 
-let u, settings, notices, editing, checks;
+let u, settings, notices, editing, writingNote, checks;
 const make = (version = '0.3.0') => createUpdater({
   updater: u,
   store: { getSettings: () => settings, setSettings: (p) => { settings = { ...settings, ...p }; } },
   currentVersion: version,
   notify: (text) => notices.push(text),
-  canInstall: () => !editing,
+  canInstall: (asked) => !editing && (asked || !writingNote),
 });
 const flush = () => vi.advanceTimersByTimeAsync(5000);
 
 beforeEach(() => {
   vi.useFakeTimers();
-  settings = {}; notices = []; editing = false; checks = 0;
+  settings = {}; notices = []; editing = writingNote = false; checks = 0;
   u = new EventEmitter();
   u.quitAndInstall = vi.fn();
   u.checkForUpdates = async () => { checks++; };
@@ -115,7 +115,49 @@ test('the menu during a silent download only shows it; when already downloaded i
   const b = make();
   b.start(); found('0.5.0'); await flush();
   expect(u.quitAndInstall).not.toHaveBeenCalled();
-  b.checkNow(); await flush();
+  b.checkNow(); found('0.5.0'); await flush();
+  expect(u.quitAndInstall).toHaveBeenCalledTimes(1);
+});
+
+test('one is waiting, but a newer one came out: the menu installs the newer', async () => {
+  const up = make();
+  up.start(); found('0.4.0'); await flush();
+  up.checkNow();
+  expect(checks).toBe(2);
+  found('0.5.0');
+  expect(notices.at(-1)).toBe(fmt(S.update.installing, { v: '0.5.0' }));
+  await flush();
+  expect(u.quitAndInstall).toHaveBeenCalledTimes(1);
+});
+
+test('one is waiting and there is no internet: the menu installs it, once; a failure is told, not repeated', async () => {
+  const up = make();
+  up.start(); found('0.4.0'); await flush();
+  const e = new Error('offline');
+  u.checkForUpdates = async () => { u.emit('error', e); throw e; };
+  up.checkNow();
+  await flush();
+  expect(u.quitAndInstall).toHaveBeenCalledTimes(1);
+  u.emit('error', new Error('the installer did not start'));
+  await flush();
+  expect(u.quitAndInstall).toHaveBeenCalledTimes(1);
+  expect(notices.at(-1)).toBe(S.update.failed);
+});
+
+test('the cursor in a sticky note, that saves itself, does not hold back who asks from the menu', async () => {
+  writingNote = true;
+  const up = make();
+  up.checkNow(); found('0.4.0'); await flush();
+  expect(u.quitAndInstall).toHaveBeenCalledTimes(1);
+
+  // By itself, at start, it does not close the note under the fingers.
+  u.quitAndInstall.mockClear(); u.removeAllListeners();
+  settings = { pendingUpdate: '0.4.0' };
+  const b = make();
+  b.start(); found('0.4.0'); await flush();
+  expect(u.quitAndInstall).not.toHaveBeenCalled();
+  writingNote = false;
+  b.editingDone(); await flush();
   expect(u.quitAndInstall).toHaveBeenCalledTimes(1);
 });
 
