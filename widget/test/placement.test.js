@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { SIZES, MIN_SIZE, resizeAnchored, roomFor, withRoom } from '../src/main/placement.js';
+import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, withRoom } from '../src/main/placement.js';
 import S from '../src/shared/strings.js';
 
 const area = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -56,6 +56,26 @@ describe('room for the list', () => {
     expect(roomFor({ ...large, y: 400 }, 'bottom', area, true)).toEqual({ side: 'top', size: 290 });
     expect(roomFor(small, 'bottom', area, true)).toEqual({ side: 'bottom', size: 172 }); // 118 are already there, empty
     expect(roomFor(small, 'right', area, true)).toEqual(roomFor(small, 'right', area));
+  });
+  test('events and to-do list: together, or each on its own side', () => {
+    const plan = (bounds, side, tasksSide, arrow = 'all', tasks = true) => planRooms(bounds, { side, tasksSide, arrow }, area, tasks);
+    const right = { side: 'right', size: 246 };
+    const left = { side: 'left', size: 246 };
+    expect(plan(small, 'right', 'left', 'all', false)).toEqual({ events: right, tasks: null });
+    expect(plan(small, 'right', 'same')).toEqual({ events: right, tasks: right });
+    expect(plan(small, 'right', 'right')).toEqual({ events: right, tasks: right });
+    expect(plan(small, 'right', 'left')).toEqual({ events: right, tasks: left });
+    expect(plan(small, 'bottom', 'left')).toEqual({ events: null, tasks: left }); // the events inside
+    expect(plan(small, 'right', 'top')).toEqual({ events: right, tasks: { side: 'top', size: 290 } });
+    expect(plan(small, 'right', 'left', 'tasks')).toEqual({ events: null, tasks: left });
+    expect(plan(small, 'right', 'same', 'tasks')).toEqual({ events: null, tasks: right });
+    // At the edge the to-do list would end up where the events are: together.
+    expect(plan({ ...small, x: 1650 }, 'left', 'right')).toEqual({ events: left, tasks: left });
+    expect(plan({ ...small, y: 0 }, 'bottom', 'top')).toMatchObject({ events: { side: 'bottom' }, tasks: { side: 'bottom' } });
+    // No room for it at all: with the events.
+    const narrow = { x: 0, y: 0, width: 700, height: 1040 };
+    const large = { x: 120, y: 0, width: 460, height: 600 };
+    expect(planRooms(large, { side: 'bottom', tasksSide: 'left', arrow: 'all' }, narrow, true)).toMatchObject({ events: { side: 'bottom' }, tasks: { side: 'bottom' } });
   });
   test('the calendar stays where it is, and the window comes back', () => {
     for (const side of ['left', 'right', 'top', 'bottom']) {

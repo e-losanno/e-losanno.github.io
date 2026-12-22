@@ -304,7 +304,9 @@ button:disabled { cursor: default; opacity: .45; }
 }
 
 /* to-do list */
-.tasks-head { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.paper { display: grid; gap: 4px; position: relative; }
+:is(.row, .empty) + .paper { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.tasks-head { display: flex; align-items: center; justify-content: space-between; }
 .tasks-title { font-size: 12px; line-height: 18px; font-weight: 800; }
 .tasks-title:hover { text-decoration: underline; }
 .task-add { width: 22px; height: 20px; border-radius: 5px; background: var(--chip); font-size: 15px; line-height: 1; font-weight: 700; }
@@ -340,6 +342,47 @@ button:disabled { cursor: default; opacity: .45; }
 .items .task .what { white-space: normal; overflow-wrap: anywhere; }
 .empty .link { color: inherit; font-weight: 700; text-decoration: underline; }
 
+/* The to-do list on a sticky note (menu: Colore del foglietto), alone on its
+   side of the calendar or among the events. The bottom right corner is folded. */
+[data-note=yellow] { --paper: #fff1a0; }
+[data-note=orange] { --paper: #ffd8a6; }
+[data-note=pink] { --paper: #ffd0de; }
+[data-note=purple] { --paper: #e4d6fb; }
+[data-note=blue] { --paper: #c4e6fb; }
+[data-note=green] { --paper: #d3f2ba; }
+
+:root:not([data-note=none]) .paper {
+  --ink: #26241c;
+  --mute: rgba(0, 0, 0, .66);
+  --line: rgba(0, 0, 0, .18);
+  --chip: rgba(0, 0, 0, .1);
+  --err: #a30f15;
+  --fold: 13px;
+  margin-top: 4px;
+  padding: 6px 10px 10px;
+  border: 0;
+  color: var(--ink);
+  text-shadow: none;
+  background:
+    linear-gradient(rgba(0, 0, 0, .07), transparent 12px),
+    linear-gradient(-45deg, transparent calc(var(--fold) * .7071), var(--paper) 0);
+}
+
+:root:not([data-note=none]) .paper::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--fold);
+  height: var(--fold);
+  background: linear-gradient(135deg, rgba(0, 0, 0, .28), rgba(0, 0, 0, .12) 50%, transparent 0), linear-gradient(135deg, var(--paper) 50%, transparent 0);
+}
+
+/* On a side of its own the note is all there is. */
+:root:not([data-note=none]) #todo { padding: 0; border-radius: 0; background: none; box-shadow: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+:root:not([data-note=none]) #todo::before { display: none; }
+:root:not([data-note=none]) #todo .paper { margin: 0; padding: 9px 12px 13px; }
+
 /* --- the list outside the calendar, in the room the window gets for it. The
    calendar keeps its size and its place on the screen. --- */
 .out {
@@ -359,17 +402,21 @@ button:disabled { cursor: default; opacity: .45; }
 .out .row { column-gap: 8px; position: relative; }
 .out .row .d { min-width: 44px; }
 
-[data-out=left] .wid, .small[data-out=left] .overlay { left: auto; width: var(--cal-w); }
-[data-out=right] .wid, .small[data-out=right] .overlay { right: auto; width: var(--cal-w); }
-[data-out=top] .wid, .small[data-out=top] .overlay { top: auto; height: var(--cal-h); }
-[data-out=bottom] .wid { bottom: auto; height: calc(var(--cal-h) - var(--blank)); }
-.wid:has(.overlay:not([hidden])) { z-index: 1; } /* a card comes before the list */
+/* On the side where the window grows, the calendar holds on to the opposite
+   edge. With two opposite sides, left and top grow first: see syncList. */
+[data-out~=left] .wid, .small[data-out~=left] .overlay { left: auto; width: var(--cal-w); }
+[data-out~=right] .wid, .small[data-out~=right] .overlay { right: auto; left: calc(6px + var(--left)); width: var(--cal-w); }
+[data-out~=top] .wid, .small[data-out~=top] .overlay { top: auto; height: var(--cal-h); }
+[data-out~=bottom] .wid { bottom: auto; top: calc(6px + var(--top)); height: calc(var(--cal-h) - var(--blank)); }
+.small[data-out~=bottom] .overlay { top: calc(6px + var(--top)); height: auto; }
+.wid:has(.overlay:not([hidden])) { z-index: 1; } /* a card comes before the lists */
 
-[data-out=left] .out { left: 6px; top: 6px; width: calc(var(--room) - 6px); }
-[data-out=right] .out { right: 6px; top: 6px; width: calc(var(--room) - 6px); }
-[data-out=top] .out, [data-out=bottom] .out { left: 6px; right: 6px; max-height: calc(var(--room) - 6px); }
-[data-out=top] .out { bottom: calc(var(--cal-h) + 12px); }
-[data-out=bottom] .out { top: calc(var(--cal-h) - var(--blank) + 8px); max-height: calc(var(--room) + var(--blank) - 2px); }
+.out:is([data-at=left], [data-at=right]) { top: calc(6px + var(--top)); max-height: calc(100% - 12px - var(--top)); }
+.out[data-at=left] { left: 6px; width: calc(var(--left) - 6px); }
+.out[data-at=right] { right: 6px; width: calc(var(--right) - 6px); }
+.out:is([data-at=top], [data-at=bottom]) { left: calc(6px + var(--left)); width: var(--cal-w); }
+.out[data-at=top] { bottom: calc(100% - var(--top)); max-height: calc(var(--top) - 6px); }
+.out[data-at=bottom] { top: calc(var(--top) + var(--cal-h) - var(--blank) + 8px); max-height: calc(var(--bottom) + var(--blank) - 2px); }
 
 /* --- status line --- */
 .status {

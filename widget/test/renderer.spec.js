@@ -77,7 +77,9 @@ function installFake(strings) {
     return new Promise((resolve) => setTimeout(() => resolve(r), slow ? queued.__delay : DELAY));
   };
   window.__fake = {
-    room: null, // where the list opens outside the calendar
+    room: null, // where the lists open outside the calendar, together
+    plan: null, // or each on its own: {events, tasks}
+    opened: [],
     calls,
     results,
     strings,
@@ -86,15 +88,16 @@ function installFake(strings) {
     notice(t) { if (noticeListener) noticeListener(t); },
     callsOf(name) { return calls.filter((c) => c.name === name); },
   };
+  const planned = (side) => [window.__fake.room, window.__fake.plan?.events, window.__fake.plan?.tasks].find((r) => r?.side === side);
   window.calendarApi = {
     getState: async () => structuredClone(state),
     onState: (cb) => { listener = cb; },
     getLook: async () => look,
     onLook: (cb) => { lookListener = cb; },
     onNotice: (cb) => { noticeListener = cb; },
-    planList: async () => window.__fake.room,
-    openList: async () => window.__resize?.(window.__fake.room, 1),
-    closeList: async () => window.__resize?.(window.__fake.room, -1),
+    planList: async () => window.__fake.plan || { events: window.__fake.room, tasks: window.__fake.room },
+    openList: async (side) => { window.__fake.opened.push(side); return window.__resize?.(planned(side), 1); },
+    closeList: async (side) => { window.__fake.opened.push(`-${side}`); return window.__resize?.(planned(side), -1); },
     onCloseList: (cb) => { window.__fake.closeList = cb; },
     setEditing: async (v) => { calls.push({ name: 'setEditing', args: [v] }); },
     setMonth: (year, month0) => call('setMonth', [year, month0], undefined),
@@ -1015,6 +1018,99 @@ try {
       eq(await p2.locator('.steps .err').textContent(), S.tasks.apiDisabled, 'told again');
       await ctx2.close();
     }
+  });
+
+  const TODO = [...Array(12)].map((_, i) => ({ id: `m${i}`, listId: 'L', title: `Cosa ${i + 1}`, due: i ? '' : '2026-12-01', note: '' }));
+  /** A widget of that size on a blue desktop, whose window grows as asked. */
+  const widget = async (width, height, plan, look) => {
+    const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
+    const p2 = await ctx2.newPage();
+    p2.setDefaultTimeout(4000);
+    p2.on('pageerror', (e) => consoleErrors.push(String(e)));
+    await p2.exposeFunction('__resize', async (r, sign) => {
+      const v = p2.viewportSize();
+      const key = r.side === 'left' || r.side === 'right' ? 'width' : 'height';
+      await p2.setViewportSize({ ...v, [key]: v[key] + sign * r.size });
+    });
+    await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
+    await p2.addInitScript(installFake, S);
+    await p2.goto(`${base}/src/renderer/index.html`);
+    await p2.waitForSelector('.c');
+    const setLook = (l) => p2.evaluate((x) => window.__fake.look({ background: 'clear', theme: 'none', side: 'bottom', ...x }), l);
+    const push = (t) => p2.evaluate((x) => window.__fake.push({ tasks: x }), t);
+    await p2.evaluate((x) => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.plan = x; }, plan);
+    await setLook(look);
+    return { ctx2, p2, setLook, push };
+  };
+
+  separate('the arrow opens only the to-do list, if chosen', async () => {
+    for (const [width, height, room] of [[260, 380, { side: 'bottom', size: 172 }], [240, 260, { side: 'right', size: 246 }], [460, 600, null], [260, 380, null]]) {
+      const at = `${width}x${height} ${room?.side || 'inside'}`;
+      const { ctx2, p2, setLook, push } = await widget(width, height, { events: null, tasks: room }, { arrow: 'tasks', tasksSide: room?.side || 'same' });
+      eq(await p2.locator('.toggle').getAttribute('aria-label'), S.showUpcoming, `${at}: to-do list off, appointments as always`);
+      await push({ items: TODO, error: '' });
+      eq(await p2.locator('.toggle').getAttribute('aria-label'), S.tasks.show, `${at}: arrow name`);
+      eq(await p2.evaluate(() => document.documentElement.dataset.side), room?.side || 'bottom', `${at}: arrow direction`);
+      const box = p2.locator(room ? '#todo' : '#upcoming');
+      await p2.locator('.toggle').click();
+      await box.locator('.task').first().waitFor();
+      eq([await p2.locator('.row').count(), await p2.getByText(S.noUpcoming).count()], [0, 0], `${at}: no appointments`);
+      const n = await box.locator('.task').count();
+      ok(n >= (room ? 6 : 4), `${at}: only ${n} tasks`);
+      const [b, last] = [await box.boundingBox(), await box.locator('.task').last().boundingBox()];
+      ok(last.y + last.height <= b.y + b.height + 0.5, `${at}: cut ${JSON.stringify([b, last])}`);
+      await p2.screenshot({ path: path.join(OUT, `solo-dafare-${width}-${room?.side || 'dentro'}.png`) });
+      await push({ items: [], error: 'forbidden' });
+      ok(await box.locator('.link').isVisible(), `${at}: what is missing`);
+      await setLook({ arrow: 'all' });
+      await p2.waitForFunction(() => document.querySelector('.toggle').getAttribute('aria-expanded') === 'false');
+      eq(await p2.evaluate(() => [innerWidth, innerHeight]), [width, height], `${at}: closed after a new choice`);
+      await ctx2.close();
+    }
+  });
+
+  separate('to-do list as a sticky note on a side of its own; the calendar stays still', async () => {
+    const room = (side) => ({ side, size: side === 'left' || side === 'right' ? 246 : 190 });
+    const cases = [[260, 380, 'left', 'right'], [380, 480, 'top', 'bottom'], [460, 600, null, 'right'], [260, 380, 'right', 'top'], [240, 260, 'bottom', 'left']];
+    await Promise.all(cases.map(async ([width, height, events, tasks], n) => {
+      const at = `${width}x${height} ${events}+${tasks}`;
+      const note = ['yellow', 'pink', 'blue', 'green', 'orange'][n];
+      const { ctx2, p2, setLook, push } = await widget(width, height, { events: events && room(events), tasks: room(tasks) }, { side: events || 'bottom', tasksSide: tasks, note });
+      await push({ items: TODO, error: '' });
+      await p2.locator('.toggle').click();
+      await p2.waitForSelector('#todo .task');
+      const r = await p2.evaluate(() => {
+        const box = (s) => { const { left, top, right, bottom } = document.querySelector(s).getBoundingClientRect(); return { left, top, right, bottom }; };
+        const last = (s) => [...document.querySelectorAll(s)].pop().getBoundingClientRect().bottom;
+        const shown = document.querySelector('#out').hidden ? '#upcoming' : '#out';
+        return { wid: box('.wid'), events: box(shown), todo: box('#todo'), lastRow: last(`${shown} .row`), lastTask: last('#todo .task'), window: [innerWidth, innerHeight], shown, tasks: document.querySelectorAll('.task').length, rows: document.querySelectorAll('.row').length, paper: getComputedStyle(document.documentElement).getPropertyValue('--paper') };
+      });
+      await p2.screenshot({ path: path.join(OUT, `foglietto-${width}-${events}-${tasks}.png`) });
+      const info = `${at}: ${JSON.stringify(r)}`;
+      const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+      ok(apart(r.wid, r.todo), `over the calendar, ${info}`);
+      ok(!events || (apart(r.events, r.todo) && apart(r.events, r.wid)), `one over the other, ${info}`);
+      ok(r.shown === (events ? '#out' : '#upcoming') && r.rows >= 3 && r.tasks >= 5, `too few, ${info}`);
+      ok(r.lastRow <= r.events.bottom + 0.5 && r.lastTask <= r.todo.bottom + 0.5, `cut, ${info}`);
+      for (const b of [r.events, r.todo]) ok(b.left >= 0 && b.top >= 0 && b.right <= r.window[0] && b.bottom <= r.window[1], `out of the window, ${info}`);
+      const has = (s) => events === s || tasks === s;
+      eq([r.wid.left, r.wid.top, Math.round(r.wid.right - r.wid.left)], [6 + (has('left') ? 246 : 0), 6 + (has('top') ? 190 : 0), width - 12], `calendar moved, ${info}`);
+      ok(/^#/.test(r.paper), `no colour, ${info}`);
+
+      await p2.locator('.task-add').click();
+      const pop = await p2.locator('.pop').boundingBox();
+      ok(pop.x >= 0 && pop.y >= 0 && pop.x + pop.width <= r.window[0] && pop.y + pop.height <= r.window[1], `form out of the window, ${at}: ${JSON.stringify(pop)}`);
+      ok(await p2.locator('#t-save').isVisible(), `save, ${at}`);
+      await p2.locator('#t-cancel').click();
+      await setLook({ side: events || 'bottom', tasksSide: tasks, note: 'none' });
+      ok(await p2.locator('#todo .task').first().isVisible(), `${at}: a new colour does not close it`);
+      await p2.screenshot({ path: path.join(OUT, `foglietto-${width}-${events}-${tasks}-senza.png`) });
+      await p2.locator('.toggle').click();
+      await p2.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && !document.documentElement.dataset.out, [width, height]);
+      const order = ['left', 'top', 'right', 'bottom'].filter(has);
+      eq(await p2.evaluate(() => window.__fake.opened), [...order, ...order.toReversed().map((x) => `-${x}`)], `${at}: one side at a time`);
+      await ctx2.close();
+    }));
   });
 
   separate('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {

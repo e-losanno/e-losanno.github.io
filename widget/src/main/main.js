@@ -11,8 +11,8 @@ import electronUpdater from 'electron-updater';
 import { createController } from './app-controller.js';
 import { createUpdater } from './updater.js';
 import { createReminders, REMINDER_MODES, toReminderMode } from './reminders.js';
-import { SIZES, MIN_SIZE, resizeAnchored, roomFor, withRoom } from './placement.js';
-import { BACKGROUNDS, THEMES, SIDES, toLook } from '../shared/look.js';
+import { SIZES, MIN_SIZE, resizeAnchored, planRooms, withRoom } from './placement.js';
+import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook } from '../shared/look.js';
 import S, { fmt } from '../shared/strings.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,7 +52,9 @@ function run() {
   /** Kept so that a click still works while they sit in the Windows notification centre. */
   const notifications = [];
   let editing = false;
-  /** While the list is open outside the calendar: its room, and the window without and with it. */
+  /** Where the events and the to-do list go, as last asked by the page. */
+  let planned = null;
+  /** While they are open outside the calendar: their rooms, and the window without and with them. */
   let popped = null;
   let onListClosed = null;
   let menu = null;
@@ -150,33 +152,36 @@ function run() {
 
   function calendarBounds() {
     const b = win.getBounds();
-    return popped ? withRoom(b, popped.room, -1) : b;
+    return popped ? popped.rooms.reduce((r, room) => withRoom(r, room, -1), b) : b;
   }
 
   function planList() {
-    if (popped) return popped.room;
-    const b = win.getBounds();
-    return roomFor(b, look.side, screen.getDisplayMatching(b).workArea, !!controller.getState().tasks);
+    const b = calendarBounds();
+    planned = planRooms(b, look, screen.getDisplayMatching(b).workArea, !!controller.getState().tasks);
+    return planned;
   }
 
-  function openList() {
-    const room = popped ? null : planList();
-    if (!room) return;
-    const closed = win.getBounds();
-    win.setBounds(withRoom(closed, room));
-    popped = { room, closed, open: win.getBounds() };
+  /** Makes the window larger on one of the planned sides. */
+  function openList(side) {
+    const room = [planned?.events, planned?.tasks].find((r) => r && r.side === side);
+    if (!room || popped?.rooms.some((r) => r.side === side)) return;
+    popRooms(popped?.closed ?? win.getBounds(), [...(popped?.rooms ?? []), room]);
   }
 
-  function closeList() {
+  /** @param {string} [side] all of them without it */
+  function closeList(side) {
     if (popped) {
       const now = win.getBounds();
       const still = ['x', 'y', 'width', 'height'].every((k) => now[k] === popped.open[k]);
       // Exactly as it was, unless moved meanwhile: roundings must not add up.
-      const bounds = still ? popped.closed : withRoom(now, popped.room, -1);
-      popped = null;
-      win.setBounds(bounds);
+      popRooms(still ? popped.closed : calendarBounds(), side ? popped.rooms.filter((r) => r.side !== side) : []);
     }
-    onListClosed?.();
+    if (!popped) onListClosed?.();
+  }
+
+  function popRooms(closed, rooms) {
+    win.setBounds(rooms.reduce((b, room) => withRoom(b, room), closed));
+    popped = rooms.length ? { rooms, closed, open: win.getBounds() } : null;
   }
 
   /** Before the window changes for another reason. */
@@ -281,15 +286,17 @@ function run() {
     showTasksInMenu();
   }
 
-  /** The tick follows the list, not the click. */
+  /** The tick follows the list, not the click; the choices about it can be made only with the list on. */
   function showTasksInMenu() {
-    const item = menu?.getMenuItemById('tasks');
-    if (item) item.checked = !!controller.getState().tasks;
+    if (!menu) return;
+    const on = !!controller.getState().tasks;
+    menu.getMenuItemById('tasks').checked = on;
+    for (const id of ['tasksSide', 'note', 'arrow']) menu.getMenuItemById(id).enabled = on;
   }
 
-  /** @param {{background?: string, theme?: string, side?: string}} patch */
+  /** @param {{background?: string, theme?: string, side?: string, tasksSide?: string, note?: string, arrow?: string}} patch */
   async function setLook(patch) {
-    if (patch.side) await withListClosed();
+    if (patch.side || patch.tasksSide || patch.arrow) await withListClosed();
     look = { ...look, ...patch };
     try { store.setSettings(patch); } catch { /* still applied until the next start */ }
     if (win && !win.isDestroyed()) win.webContents.send('look', look);
@@ -312,6 +319,9 @@ function run() {
       { label: S.tray.theme, submenu: choices('theme', THEMES, S.tray.themes) },
       { label: S.tray.side, submenu: choices('side', SIDES, S.tray.sides) },
       { id: 'tasks', label: S.tray.tasks, type: 'checkbox', checked: !!controller.getState().tasks, click: toggleTasks },
+      { id: 'tasksSide', label: S.tray.tasksSide, submenu: choices('tasksSide', TASKS_SIDES, S.tray.tasksSides) },
+      { id: 'note', label: S.tray.note, submenu: choices('note', NOTES, S.tray.notes) },
+      { id: 'arrow', label: S.tray.arrow, submenu: choices('arrow', ARROWS, S.tray.arrows) },
       {
         label: S.tray.reminders,
         submenu: [
@@ -336,6 +346,7 @@ function run() {
       { label: fmt(S.tray.version, { v: app.getVersion() }), enabled: false },
       { label: S.tray.quit, click: () => app.quit() },
     ]);
+    showTasksInMenu();
     tray.setContextMenu(menu);
     tray.on('click', showWindow);
 

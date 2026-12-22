@@ -19,8 +19,8 @@ contextBridge.exposeInMainWorld('calendarApi', {
   },
   /** Where the list would open outside the calendar, or null for inside. */
   planList: () => ipcRenderer.invoke('planList'),
-  openList: () => ipcRenderer.invoke('openList'),
-  closeList: () => ipcRenderer.invoke('closeList'),
+  openList: (side) => ipcRenderer.invoke('openList', side),
+  closeList: (side) => ipcRenderer.invoke('closeList', side),
   onCloseList: (cb) => {
     if (typeof cb !== 'function') return;
     ipcRenderer.on('closeList', () => cb());

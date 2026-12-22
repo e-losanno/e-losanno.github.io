@@ -105,9 +105,12 @@ try {
   if (!sameBounds(await bounds(), moved)) problem(`moved: ${JSON.stringify(await bounds())}, expected ${JSON.stringify(moved)}`);
   // To-do list: turned on from the menu, it opens outside the calendar on every side.
   await pick(S.tray.side, S.tray.sides.bottom);
+  const arrowEnabled = () => app.evaluate((_e, m) => globalThis.widgetMenu.items.find((x) => x.label === m).enabled, S.tray.arrow);
+  if (await arrowEnabled()) problem('what the arrow shows can be chosen with the to-do list off');
   await app.evaluate((_e, m) => { globalThis.widgetMenu.items.find((x) => x.label === m).click(); }, S.tray.tasks);
   await settle();
   if (!(await app.evaluate((_e, m) => globalThis.widgetMenu.items.find((x) => x.label === m).checked, S.tray.tasks))) problem('to-do list not ticked in the menu');
+  if (!(await arrowEnabled())) problem('what the arrow shows cannot be chosen with the to-do list on');
   await showState({ items: [1, 2, 3].map((i) => ({ id: `t${i}`, listId: 'L', title: `Cosa ${i}`, due: '', note: '' })), error: '' });
   await page.waitForSelector('#overlay', { state: 'hidden' });
   // Below the calendar, above it at the end of the screen, inside it when there is no room for either.
@@ -126,7 +129,7 @@ try {
     await page.locator('#upcoming-toggle').click();
     await settle();
     const open = await bounds();
-    const shown = { out: await page.locator('#out .task').count(), inside: await page.locator('#upcoming .task').count() };
+    const shown = { out: await page.locator('.out .task').count(), inside: await page.locator('#upcoming .task').count() };
     console.log(`  tasks ${where}: ${JSON.stringify(open)}, ${JSON.stringify(shown)}`);
     const right = where === 'inside' ? sameBounds(open, from) && shown.inside === 3
       : shown.out === 3 && open.height > from.height + 80 && (where === 'below' ? open.y === from.y : open.y < from.y);
@@ -136,13 +139,36 @@ try {
     await settle();
     if (!sameBounds(await bounds(), from)) problem(`after the to-do list ${where}: ${JSON.stringify(await bounds())}`);
   }
+  const middle = { ...moved, x: area.x + Math.round((area.width - moved.width) / 2) };
+  await moveTo(middle);
+  await settle();
+  // On a side of its own, with the events on the opposite one or below, inside: the calendar never moves.
+  for (const [events, tasks] of [['left', 'right'], ['bottom', 'right'], ['bottom', 'left']]) {
+    await pick(S.tray.side, S.tray.sides[events]);
+    await pick(S.tray.tasksSide, S.tray.tasksSides[tasks]);
+    await settle();
+    const before = await calendarOnScreen();
+    await page.locator('#upcoming-toggle').click();
+    await settle();
+    const at = await page.evaluate(() => ({ out: document.documentElement.dataset.out, todo: document.querySelector('#todo').dataset.at, tasks: document.querySelectorAll('#todo .task').length, rows: document.querySelectorAll('.row').length }));
+    console.log(`  events ${events}, tasks ${tasks}: ${JSON.stringify(await bounds())}, ${JSON.stringify(at)}`);
+    if (at.todo !== tasks || at.tasks !== 3 || !at.rows) problem(`to-do list on its own: ${JSON.stringify(at)}`);
+    if (!sameBounds(await calendarOnScreen(), before)) problem(`events ${events}, tasks ${tasks}: the calendar moved to ${JSON.stringify(await calendarOnScreen())}`);
+    await page.screenshot({ path: path.join(OUT, `finestra-foglietto-${events}-${tasks}.png`) });
+    await page.locator('#upcoming-toggle').click();
+    await settle();
+    if (!sameBounds(await bounds(), middle)) problem(`events ${events}, tasks ${tasks}, closed: ${JSON.stringify(await bounds())}`);
+  }
   await moveTo(moved);
+  await pick(S.tray.note, S.tray.notes.pink);
+  await pick(S.tray.arrow, S.tray.arrows.tasks);
   await page.waitForTimeout(800); // saved a moment later
   await pick(S.tray.side, S.tray.sides.right);
   await settle();
 
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
   if (!sameBounds(saved.bounds, moved)) problem(`saved ${JSON.stringify(saved.bounds)}`);
+  if (saved.arrow !== 'tasks' || saved.tasksSide !== 'left' || saved.note !== 'pink') problem(`saved ${JSON.stringify(saved)}`);
   if (saved.tasks !== true) problem('to-do list not saved as on');
   if (saved.side !== 'right') problem(`side saved as ${saved.side}`);
 } catch (e) {

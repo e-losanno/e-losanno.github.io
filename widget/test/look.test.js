@@ -1,11 +1,12 @@
 import { test, expect } from 'vitest';
-import { BACKGROUNDS, THEMES, SIDES, toLook, isLow, isSmall } from '../src/shared/look.js';
+import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook, isLow, isSmall } from '../src/shared/look.js';
 import { COLOR_CHOICES, EVENT_COLORS, isColorId } from '../src/shared/colors.js';
 import S from '../src/shared/strings.js';
 
 test('keeps known looks, falls back to transparent without a theme', () => {
-  for (const background of BACKGROUNDS) for (const theme of THEMES) for (const side of SIDES) expect(toLook({ background, theme, side, bounds: 1 })).toEqual({ background, theme, side });
-  for (const v of [undefined, null, 'x', {}, { background: ['solid'], theme: 3, side: 'up' }]) expect(toLook(v)).toEqual({ background: 'clear', theme: 'none', side: 'bottom' });
+  for (const background of BACKGROUNDS) for (const theme of THEMES) for (const side of SIDES) for (const arrow of ARROWS) expect(toLook({ background, theme, side, arrow, bounds: 1 })).toEqual({ background, theme, side, arrow, tasksSide: 'same', note: 'yellow' });
+  for (const tasksSide of TASKS_SIDES) for (const note of NOTES) expect(toLook({ tasksSide, note })).toMatchObject({ tasksSide, note });
+  for (const v of [undefined, null, 'x', {}, { background: ['solid'], theme: 3, side: 'up', arrow: 'events', tasksSide: 'up', note: 'red' }]) expect(toLook(v)).toEqual({ background: 'clear', theme: 'none', side: 'bottom', arrow: 'all', tasksSide: 'same', note: 'yellow' });
 });
 
 test('the second Christmas of version 0.5.1 is Christmas', () => {

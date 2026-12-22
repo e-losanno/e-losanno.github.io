@@ -59,6 +59,27 @@ export function roomFor(bounds, side, area, tasks = false) {
   return found ? { side: found, size: Math.min(wanted(found), free[found]) } : null;
 }
 
+/**
+ * Where the events and the to-do list open: together, or each on its own side.
+ * @param {{side: string, tasksSide: string, arrow: string}} look
+ * @param {boolean} tasks whether the to-do list is on
+ * @returns {{events: {side: string, size: number}|null, tasks: {side: string, size: number}|null}}
+ *   the same side for both: one list; null: inside the window
+ */
+export function planRooms(bounds, { side, tasksSide, arrow }, area, tasks) {
+  if (!tasks) return { events: roomFor(bounds, side, area), tasks: null };
+  const own = tasksSide === 'same' ? side : tasksSide;
+  if (arrow === 'tasks') return { events: null, tasks: roomFor(bounds, own, area, true) };
+  const todo = own === side ? null : roomFor(bounds, own, area, true);
+  if (todo) {
+    const events = roomFor(bounds, side, area);
+    const taken = events ? events.side : side === 'bottom' && 'bottom';
+    if (taken !== todo.side) return { events, tasks: todo };
+  }
+  const both = roomFor(bounds, side, area, true);
+  return { events: both, tasks: both };
+}
+
 /** The window with that room, or without it (sign -1); the calendar stays where it is. */
 export function withRoom(bounds, { side, size }, sign = 1) {
   const d = size * sign;
