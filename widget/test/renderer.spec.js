@@ -643,20 +643,6 @@ try {
     }
   });
 
-  await check('Christmas with the arrow: decorations only while the list is open, days stay put', async () => {
-    const garland = () => page.locator('.wid').evaluate((n) => getComputedStyle(n, '::after').content !== 'none');
-    const top = async () => (await page.locator('.dnames').boundingBox()).y;
-    await fake(() => window.__fake.look({ theme: 'christmas' }));
-    eq(await garland(), false, 'closed');
-    const y = await top();
-    await page.locator('.list .toggle').click();
-    eq(await garland(), true, 'open');
-    eq(await top(), y, 'the days moved');
-    await page.locator('.list .toggle').click();
-    eq(await garland(), false, 'closed again');
-    await fake(() => window.__fake.look({ theme: 'none' }));
-  });
-
   await check('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {
     for (const [width, height, background] of [[460, 600, 'clear'], [460, 600, 'solid'], [260, 380, 'clear']]) {
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
@@ -671,7 +657,7 @@ try {
       await p2.waitForSelector('.c');
       await p2.evaluate((b) => {
         document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)';
-        window.__fake.look({ background: b, theme: 'christmas-always' });
+        window.__fake.look({ background: b, theme: 'christmas' });
       }, background);
       await p2.waitForTimeout(150);
       eq(files, [200, 200], 'pictures loaded');
@@ -679,7 +665,15 @@ try {
       const last = await p2.locator('.grid .c').last().boundingBox();
       ok(last.y + last.height <= height, 'last week outside the window');
       eq(await p2.locator('.grid .c').evaluateAll((cs) => cs.filter((c) => c.scrollHeight > c.clientHeight + 0.5).length), 0, 'clipped days');
+      const snowEnd = () => p2.evaluate(() => document.querySelector('.wid').getBoundingClientRect().top + parseFloat(getComputedStyle(document.querySelector('.wid'), '::before').height));
+      const bottom = async (sel) => { const b = await p2.locator(sel).boundingBox(); return b.y + b.height; };
+      ok(Math.abs((await snowEnd()) - (await bottom('.grid'))) <= 1.5, `closed: snow must end with the calendar (${width} ${background}: ${await snowEnd()} vs ${await bottom('.grid')})`);
       await p2.screenshot({ path: path.join(OUT, `natale-${width}-${background}.png`) });
+      await p2.locator('.list .toggle').click();
+      await p2.waitForTimeout(100);
+      ok(Math.abs((await snowEnd()) - (await bottom('.list'))) <= 1.5, `open: snow must reach the end of the list (${width} ${background}: ${await snowEnd()} vs ${await bottom('.list')})`);
+      await p2.screenshot({ path: path.join(OUT, `natale-aperto-${width}-${background}.png`) });
+      await p2.locator('.list .toggle').click();
       await p2.locator('#add').click();
       await p2.locator('.pop').evaluate((n) => Promise.all(n.getAnimations().map((x) => x.finished)));
       ok(await p2.locator('#f-save').isVisible(), 'form usable');

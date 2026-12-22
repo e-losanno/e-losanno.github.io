@@ -39,7 +39,6 @@ let noticeTimer = null;
 let editingTold = false;
 /** The coming events are private: shown on request, hidden again when the mouse leaves. */
 let listOpen = false;
-let chosenTheme = 'none';
 let hideListTimer = null;
 
 // --- small helpers ---
@@ -247,18 +246,16 @@ function renderUpcoming() {
   while (list.children.length > 2 && list.scrollHeight > list.clientHeight + 0.5) list.lastChild.remove();
 }
 
-/** The room for the decorations is kept while they are off, so the days do not jump. */
-function applyTheme() {
-  const on = chosenTheme === 'christmas-always' || (chosenTheme === 'christmas' && listOpen);
-  document.documentElement.dataset.theme = on ? 'christmas' : 'none';
-  document.documentElement.classList.toggle('festive', chosenTheme !== 'none');
+/** The snow of the Christmas theme ends with the calendar, or with the list when it is open. */
+function fitSnow() {
+  const end = (listOpen ? $('upcoming') : $('grid')).getBoundingClientRect().bottom;
+  $('widget').style.setProperty('--snow-height', `${Math.ceil(end - $('widget').getBoundingClientRect().top)}px`);
 }
 
 function openList(open) {
   clearTimeout(hideListTimer);
   if (listOpen === open) return;
   listOpen = open;
-  applyTheme();
   renderUpcoming();
   renderGrid(); // the days get more or less room
   syncWriteButtons();
@@ -691,13 +688,16 @@ async function start() {
   const setLook = (l) => {
     const { background, theme } = toLook(l);
     document.documentElement.dataset.bg = background;
-    if (chosenTheme === theme) return;
-    chosenTheme = theme;
-    applyTheme();
+    if (document.documentElement.dataset.theme === theme) return;
+    document.documentElement.dataset.theme = theme;
     renderGrid(); // the decorations take a little room
+    fitSnow(); // the grid may move without changing size
     syncWriteButtons();
   };
   api.onLook(setLook);
+  const snow = new ResizeObserver(fitSnow);
+  snow.observe($('grid'));
+  snow.observe($('upcoming'));
   api.onNotice(showNotice);
   setLook(await call(() => api.getLook()));
   let pushed = false;

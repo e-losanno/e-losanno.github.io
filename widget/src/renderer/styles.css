@@ -546,14 +546,13 @@ button:disabled { cursor: default; opacity: .45; }
   .list { display: none; }
 }
 
-/* --- Christmas theme (menu: Tema): still pictures, nothing moves,
+/* --- Christmas theme (menu: Tema > Natale): still pictures, nothing moves,
    so it costs nothing while the widget sits on the desktop. --- */
 [data-theme=christmas] .wid {
   --today: #b3261e;
   --snow: rgba(96, 140, 190, .3);
+  padding-top: 20px;
 }
-
-.festive .wid { padding-top: 20px; }
 
 [data-theme=christmas][data-bg=clear] .wid { --today: #ffd479; --snow: rgba(255, 255, 255, .42); }
 
@@ -566,7 +565,8 @@ button:disabled { cursor: default; opacity: .45; }
   pointer-events: none;
 }
 
-[data-theme=christmas] .wid::before { background: var(--snow); mask: url("snow.svg") 0 0 / 160px 160px; }
+/* It snows on the calendar and on the open list, not on the empty desktop below (see app.js). */
+[data-theme=christmas] .wid::before { height: var(--snow-height, 100%); background: var(--snow); mask: url("snow.svg") 0 0 / 160px 160px; }
 [data-theme=christmas] .wid::after { height: 16px; background: url("garland.svg") 0 0 / 96px 16px repeat-x; }
 [data-theme=christmas] .whead, [data-theme=christmas] .body { z-index: 1; position: relative; }
 [data-theme=christmas] .nav .add, [data-theme=christmas] .btn.ok { background: #b3261e; }
@@ -575,6 +575,6 @@ button:disabled { cursor: default; opacity: .45; }
 [data-theme=christmas] .c[data-date$="-12-25"] .n::after { content: " 🎄"; font-size: 11px; font-weight: 400; }
 
 @media (max-width: 379px) {
-  .festive .wid { padding-top: 17px; }
+  [data-theme=christmas] .wid { padding-top: 17px; }
   [data-theme=christmas] .c[data-date$="-12-25"] .n::after { position: absolute; top: 0; right: 0; content: "🎄"; font-size: 8px; line-height: 10px; }
 }

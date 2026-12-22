@@ -72,7 +72,7 @@ const S = {
     background: 'Sfondo',
     backgrounds: { clear: 'Trasparente', light: 'Semitrasparente', solid: 'Bianco' },
     theme: 'Tema',
-    themes: { none: 'Normale', christmas: 'Natale (quando apro la freccetta)', 'christmas-always': 'Natale sempre acceso' },
+    themes: { none: 'Normale', christmas: 'Natale' },
     autostart: 'Avvia con Windows',
     signOut: 'Disconnetti account',
     quit: 'Esci',

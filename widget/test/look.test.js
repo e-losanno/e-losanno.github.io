@@ -8,6 +8,10 @@ test('keeps known looks, falls back to transparent without a theme', () => {
   for (const v of [undefined, null, 'x', {}, { background: ['solid'], theme: 3 }]) expect(toLook(v)).toEqual({ background: 'clear', theme: 'none' });
 });
 
+test('the second Christmas of version 0.5.1 is Christmas', () => {
+  expect(toLook({ theme: 'christmas-always' }).theme).toBe('christmas');
+});
+
 test('everything in the menus and in the form has a name', () => {
   for (const b of BACKGROUNDS) expect(S.tray.backgrounds[b]).toBeTruthy();
   for (const t of THEMES) expect(S.tray.themes[t]).toBeTruthy();
