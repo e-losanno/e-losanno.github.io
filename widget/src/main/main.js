@@ -13,6 +13,7 @@ import { createUpdater } from './updater.js';
 import { createReminders, REMINDER_MODES, toReminderMode } from './reminders.js';
 import { SIZES, MIN_SIZE, resizeAnchored, planRooms, withRoom, placeBeside } from './placement.js';
 import { PostitWindows } from './postits.js';
+import { Placed } from './placed.js';
 import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook } from '../shared/look.js';
 import S, { fmt } from '../shared/strings.js';
 
@@ -64,8 +65,10 @@ function run() {
   let postits = null;
   /** Where the events and the to-do list go, as last asked by the page. */
   let planned = null;
-  /** While they are open outside the calendar: their rooms, and the window without and with them. */
+  /** While they are open outside the calendar: their rooms. */
   let popped = null;
+  /** @type {Placed|null} where the calendar's window was put */
+  let placed = null;
   let onListClosed = null;
   let menu = null;
   let quitting = false;
@@ -138,6 +141,8 @@ function run() {
       w.hide();
     });
     w.webContents.on('will-navigate', (e) => e.preventDefault());
+    // Electron remembers a zoom chosen with the shortcuts of an earlier version.
+    w.webContents.on('did-finish-load', () => { w.webContents.setZoomFactor(1); w.webContents.setVisualZoomLevelLimits(1, 1); });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     // The menu of the tray, with the right button. On the part that moves the
     // window, Windows would open its own menu instead.
@@ -148,7 +153,9 @@ function run() {
   }
 
   function createWindow() {
-    win = widgetWindow({ ...savedBounds(), minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height });
+    const bounds = savedBounds();
+    win = widgetWindow({ ...bounds, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height });
+    placed = new Placed(win, bounds);
 
     win.once('ready-to-show', () => win.show());
 
@@ -212,7 +219,7 @@ function run() {
 
   /** From its place beside the calendar to a window of its own, on the same spot. */
   async function detachTasks(rect) {
-    const b = win.getBounds();
+    const b = placed.get();
     if (['x', 'y', 'width', 'height'].every((k) => Number.isFinite(rect?.[k]))) {
       postits.save(TODO, {
         x: Math.round(b.x + rect.x) - 6,
@@ -232,7 +239,7 @@ function run() {
   }
 
   function calendarBounds() {
-    const b = win.getBounds();
+    const b = placed.get();
     return popped ? popped.rooms.reduce((r, room) => withRoom(r, room, -1), b) : b;
   }
 
@@ -246,23 +253,18 @@ function run() {
   function openList(side) {
     const room = [planned?.events, planned?.tasks].find((r) => r && r.side === side);
     if (!room || popped?.rooms.some((r) => r.side === side)) return;
-    popRooms(popped?.closed ?? win.getBounds(), [...(popped?.rooms ?? []), room]);
+    popRooms([...(popped?.rooms ?? []), room]);
   }
 
   /** @param {string} [side] all of them without it */
   function closeList(side) {
-    if (popped) {
-      const now = win.getBounds();
-      const still = ['x', 'y', 'width', 'height'].every((k) => now[k] === popped.open[k]);
-      // Exactly as it was, unless moved meanwhile: roundings must not add up.
-      popRooms(still ? popped.closed : calendarBounds(), side ? popped.rooms.filter((r) => r.side !== side) : []);
-    }
+    if (popped) popRooms(side ? popped.rooms.filter((r) => r.side !== side) : []);
     if (!popped) onListClosed?.();
   }
 
-  function popRooms(closed, rooms) {
-    win.setBounds(rooms.reduce((b, room) => withRoom(b, room), closed));
-    popped = rooms.length ? { rooms, closed, open: win.getBounds() } : null;
+  function popRooms(rooms) {
+    placed.set(rooms.reduce((b, room) => withRoom(b, room), calendarBounds()));
+    popped = rooms.length ? { rooms } : null;
   }
 
   /** Before the window changes for another reason. */
@@ -361,9 +363,9 @@ function run() {
   async function setSize(size) {
     if (!win || win.isDestroyed()) return;
     await withListClosed();
-    const from = win.getBounds();
+    const from = calendarBounds();
     const bounds = resizeAnchored(from, size, screen.getDisplayMatching(from).workArea);
-    win.setBounds(bounds);
+    placed.set(bounds);
     showWindow();
     try { store.setSettings({ bounds }); } catch { /* still applied until the next start */ }
   }
@@ -456,6 +458,9 @@ function run() {
   }
 
   app.whenReady().then(() => {
+    // Electron's own menu, never shown, would give the widget the shortcuts of a
+    // browser: zoom, reload, full screen. They break its layout.
+    Menu.setApplicationMenu(null);
     store = new Store(app.getPath('userData'), crypto);
     look = toLook(store.getSettings());
 

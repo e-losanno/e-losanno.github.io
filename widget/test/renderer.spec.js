@@ -96,8 +96,12 @@ function installFake(strings) {
     onLook: (cb) => { lookListener = cb; },
     onNotice: (cb) => { noticeListener = cb; },
     planList: async () => window.__fake.plan || { events: window.__fake.room, tasks: window.__fake.room },
-    openList: async (side) => { window.__fake.opened.push(side); return window.__resize?.(planned(side), 1); },
-    closeList: async (side) => { window.__fake.opened.push(`-${side}`); return window.__resize?.(planned(side), -1); },
+    openList: async (side) => { window.__fake.opened.push(side); if (window.__fake.stuck === side) return new Promise(() => {}); return window.__resize?.(planned(side), 1); },
+    closeList: async (side) => {
+      const { opened, stuck } = window.__fake;
+      const open = (s) => s !== stuck && opened.lastIndexOf(s) > opened.lastIndexOf(`-${s}`);
+      for (const s of (side ? [side] : ['left', 'right', 'top', 'bottom']).filter(open)) { opened.push(`-${s}`); await window.__resize?.(planned(s), -1); }
+    },
     onCloseList: (cb) => { window.__fake.closeList = cb; },
     setEditing: async (v) => { calls.push({ name: 'setEditing', args: [v] }); },
     setMonth: (year, month0) => call('setMonth', [year, month0], undefined),
@@ -1181,6 +1185,34 @@ try {
       ok(await p2.locator('.task').first().isVisible(), `${at}: open`);
       await p2.locator('.pin').click();
       eq((await p2.evaluate(() => window.__fake.callsOf('attachTasks'))).length, 1, `${at}: put back`);
+      await ctx2.close();
+    }
+  });
+
+  separate('one list that gets stuck never stops the other', async () => {
+    for (const [bad, good, badArrow, goodArrow, seen] of [['left', 'right', '#todo-toggle', '#upcoming-toggle', '.row'], ['right', 'left', '#upcoming-toggle', '#todo-toggle', '#todo .task']]) {
+      const { ctx2, p2, push } = await widget(260, 380, { events: { side: 'right', size: 246 }, tasks: { side: 'left', size: 246 } }, { side: 'right', tasksSide: 'left' });
+      await push({ items: TODO, error: '' });
+      await p2.evaluate((s) => { window.__fake.stuck = s; }, bad);
+      await p2.locator(badArrow).click();
+      eq(await p2.locator(badArrow).getAttribute('aria-expanded'), 'true', `${bad}: the arrow answers at once`);
+      await p2.locator(goodArrow).click();
+      await p2.waitForSelector(seen, { timeout: 4000 }).catch(async () => { throw new Error(`first: ${JSON.stringify(await p2.evaluate(() => [innerWidth, document.documentElement.dataset.out, window.__fake.opened, document.querySelector('.arrows').innerHTML]))}`); });
+      ok((await p2.evaluate(() => document.documentElement.dataset.out)) === good, `${bad} stuck: ${good} opens`);
+      await p2.locator(goodArrow).click();
+      await p2.locator(badArrow).click();
+      await p2.waitForFunction(() => innerWidth === 260 && !document.documentElement.dataset.out && !document.querySelector('.row, .task'));
+      await p2.evaluate(() => { window.__fake.stuck = null; });
+      await p2.locator(badArrow).click();
+      await p2.waitForFunction((s) => document.documentElement.dataset.out === s, bad);
+      // Something unexpected while drawing: the next click works again.
+      await p2.locator(badArrow).click();
+      await p2.waitForFunction(() => innerWidth === 260 && !document.documentElement.dataset.out);
+      await p2.evaluate(() => { const real = Element.prototype.getBoundingClientRect; let n = 1; Element.prototype.getBoundingClientRect = function f() { if (n-- > 0) throw new Error('unexpected'); return real.call(this); }; });
+      await p2.locator(goodArrow).click();
+      await p2.waitForTimeout(600);
+      if (await p2.locator(goodArrow).getAttribute('aria-expanded') === 'false') await p2.locator(goodArrow).click();
+      await p2.waitForSelector(seen, { timeout: 4000 }).catch(async () => { throw new Error(`after the error: ${JSON.stringify(await p2.evaluate(() => [innerWidth, document.documentElement.dataset.out, window.__fake.opened, document.querySelector('.arrows').innerHTML]))}`); });
       await ctx2.close();
     }
   });

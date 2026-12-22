@@ -239,6 +239,25 @@ try {
   if (notes.length !== 1 || notes[0].text !== 'Codice cancello\n4471') problem(`notes saved: ${JSON.stringify(notes)}`);
   await note.screenshot({ path: path.join(OUT, 'finestra-nota.png') });
 
+  // The keyboard must not zoom, reload or enlarge the widget; and a page that is
+  // zoomed all the same still opens its lists beside the calendar.
+  if (await app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null)) problem('the shortcuts of a browser are active');
+  for (const zoom of [0.9, 1.1, 1.25]) {
+    await app.evaluate((_e, z) => globalThis.calendarWindow.webContents.setZoomFactor(z), zoom);
+    await settle();
+    await page.locator('#todo-toggle').click();
+    await settle();
+    const r = await page.evaluate(() => {
+      const [a, b] = ['#todo', '#widget'].map((s) => document.querySelector(s).getBoundingClientRect());
+      return { out: document.documentElement.dataset.out, tasks: document.querySelectorAll('#todo .task').length, apart: a.right <= b.left + 1, whole: a.left >= 0 && b.right <= innerWidth + 1 };
+    });
+    if (r.out !== 'left' || r.tasks !== 3 || !r.apart || !r.whole) problem(`zoom ${zoom}: ${JSON.stringify(r)}`);
+    await page.locator('#todo-toggle').click();
+    await settle();
+    if (!sameBounds(await bounds(), middle)) problem(`zoom ${zoom}, closed: ${JSON.stringify(await bounds())}`);
+  }
+  await app.evaluate(() => globalThis.calendarWindow.webContents.setZoomFactor(1));
+  await settle();
   await moveTo(moved);
   await pick(S.tray.note, S.tray.notes.pink);
   await pick(S.tray.arrow, S.tray.arrows.tasks);

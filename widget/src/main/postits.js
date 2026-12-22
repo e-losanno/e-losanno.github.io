@@ -2,12 +2,13 @@
 // are, how large, and whether only their first line shows. Kept in the
 // settings under "postits", by key.
 import { withinReach } from './placement.js';
+import { Placed } from './placed.js';
 
 const SAVE_DELAY_MS = 500;
 const FOLDED_HEIGHT = 54; // until the page says how high its first line is
 
 export class PostitWindows {
-  /** @type {Map<string, {win: Electron.BrowserWindow, min: {width: number, height: number}}>} */
+  /** @type {Map<string, {win: Electron.BrowserWindow, placed: Placed, min: {width: number, height: number}}>} */
   #open = new Map();
 
   /**
@@ -37,7 +38,7 @@ export class PostitWindows {
   known(key) { return !!this.store.getSettings().postits?.[key]; }
   keys() { return [...this.#open.keys()]; }
   window(key) { return this.#open.get(key)?.win ?? null; }
-  bounds() { return [...this.#open.values()].map(({ win }) => win.getBounds()); }
+  bounds() { return [...this.#open.values()].map(({ placed }) => placed.get()); }
   /** @returns {string|null} */
   keyOf(webContents) {
     for (const [key, { win }] of this.#open) if (!win.isDestroyed() && win.webContents === webContents) return key;
@@ -51,17 +52,18 @@ export class PostitWindows {
     const known = ['x', 'y', 'width', 'height'].every((k) => Number.isFinite(s[k])) && withinReach(s, this.areas());
     const at = known ? { x: s.x, y: s.y, width: Math.max(s.width, min.width), height: Math.max(s.height, min.height) } : place();
     if (!known) this.save(key, at);
+    const bounds = { ...at, ...(s.folded ? { height: s.foldedHeight ?? FOLDED_HEIGHT } : {}) };
     const win = this.create({
-      ...at,
-      ...(s.folded ? { height: s.foldedHeight ?? FOLDED_HEIGHT } : {}),
+      ...bounds,
       minWidth: min.width,
       minHeight: s.folded ? FOLDED_HEIGHT : min.height,
     });
-    this.#open.set(key, { win, min });
+    const placed = new Placed(win, bounds);
+    this.#open.set(key, { win, placed, min });
     let timer = null;
     const moved = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => { if (!win.isDestroyed()) this.#remember(key, win.getBounds()); }, SAVE_DELAY_MS);
+      timer = setTimeout(() => { if (!win.isDestroyed()) this.#remember(key, placed.get()); }, SAVE_DELAY_MS);
     };
     win.on('moved', moved);
     win.on('resized', moved);
@@ -75,17 +77,17 @@ export class PostitWindows {
 
   /** Only its first line, `height` high, or all of it. */
   fold(key, folded, height) {
-    const { win, min } = this.#open.get(key);
-    const now = win.getBounds();
+    const { win, placed, min } = this.#open.get(key);
+    const now = placed.get();
     const s = this.#saved(key);
     if (folded) {
       const h = Math.min(200, Math.max(30, Math.round(height) || FOLDED_HEIGHT));
       this.save(key, { folded: true, foldedHeight: h, ...(s.folded ? {} : { height: now.height }) });
       win.setMinimumSize(min.width, h);
-      win.setBounds({ ...now, height: h });
+      placed.set({ ...now, height: h });
     } else if (s.folded) {
       this.save(key, { folded: false });
-      win.setBounds({ ...now, height: Math.max(s.height, min.height) });
+      placed.set({ ...now, height: Math.max(s.height, min.height) });
       win.setMinimumSize(min.width, min.height);
     }
   }
@@ -93,7 +95,7 @@ export class PostitWindows {
   close(key) {
     const entry = this.#open.get(key);
     if (!entry) return;
-    if (!this.#saved(key).folded && !entry.win.isDestroyed()) this.#remember(key, entry.win.getBounds());
+    if (!this.#saved(key).folded && !entry.win.isDestroyed()) this.#remember(key, entry.placed.get());
     this.#open.delete(key);
     if (!entry.win.isDestroyed()) entry.win.destroy();
   }

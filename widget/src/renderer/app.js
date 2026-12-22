@@ -16,6 +16,8 @@ const FREE = new URLSearchParams(location.search).get('view') === 'todo';
 
 const NOTICE_MS = 12_000;
 const HIDE_LIST_MS = 8_000;
+const WINDOW_ANSWERS_MS = 1_000;
+const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const UPCOMING_ROWS = 3;
 const UPCOMING_ROWS_SMALL = 8; // as many of these as fit
 const UPCOMING_ROWS_OUT = 14; // the same, beside the calendar
@@ -475,11 +477,25 @@ function redraw() {
   syncWriteButtons();
 }
 
-/** Waits for the window to get that size. @returns {Promise<boolean>} */
-async function windowIs({ width, height }) {
-  const near = () => Math.abs(window.innerWidth - width) <= 2 && Math.abs(window.innerHeight - height) <= 2;
-  for (let i = 0; i < 40 && !near(); i++) await new Promise((r) => { setTimeout(r, 16); });
-  return near();
+const inner = (side) => (across(side) === 'width' ? window.innerWidth : window.innerHeight);
+const GROWN_MIN = 40; // less than this is not a room
+
+/**
+ * Asks for a change of the window and waits until it is done, whatever the size
+ * it gets: scaled screens round it, and a zoomed page counts it in other units.
+ * @returns {Promise<number>} how much it has grown on that side, negative when it has shrunk
+ */
+async function resized(side, ask) {
+  const before = inner(side);
+  await Promise.race([call(ask), pause(WINDOW_ANSWERS_MS)]); // never waits for ever
+  let last = before;
+  for (let i = 0; i < 40; i++) {
+    await pause(16);
+    const now = inner(side);
+    if (Math.abs(now - before) >= GROWN_MIN && now === last) break;
+    last = now;
+  }
+  return inner(side) - before;
 }
 
 /** @param {string[]} [kinds] what to open or close */
@@ -487,8 +503,11 @@ function openList(open, kinds = ['events', 'tasks']) {
   clearTimeout(hideListTimer);
   listOpen = new Set(open ? [...listOpen, ...kinds] : [...listOpen].filter((k) => !kinds.includes(k)));
   renderArrows();
-  listJob = listJob.then(syncList);
+  listJob = listJob.then(syncList).catch(closeAfterError);
 }
+
+/** Sides where the window did not grow: not tried again while another list is open, that would wait for it. */
+const refused = new Set();
 
 /** One at a time: opens or closes the lists, in the window or outside the calendar. */
 async function syncList() {
@@ -497,6 +516,7 @@ async function syncList() {
   if (!more && wanted.size === listShown.size) return;
   if (!wanted.has('tasks')) ticked.clear();
   const next = more ? { events: null, tasks: null, ...(await call(() => api.planList())) } : plan;
+  for (const kind of ['events', 'tasks']) if (refused.has(next[kind]?.side)) next[kind] = null; // inside, then
   // The calendar was moved since the first one opened, and there is room elsewhere: all of them again.
   const elsewhere = [...listShown].some((k) => plan[k]?.side !== next[k]?.side);
   const staying = elsewhere ? [] : [...listShown].filter((k) => wanted.has(k));
@@ -509,41 +529,48 @@ async function syncList() {
   for (const kind of wanted) {
     const room = plan[kind];
     if (!room || !SIDES.includes(room.side) || grown(room.side) || (room.size > 0 && await grow(room))) continue;
+    refused.add(room.side);
     for (const k of ['events', 'tasks']) if (plan[k]?.side === room.side) plan[k] = null; // inside, then
   }
   listShown = wanted;
+  if (!wanted.size) refused.clear();
   moving = false;
   redraw();
 }
 
+/** Everything closed and in its place, so that the next click finds the arrows working. */
+async function closeAfterError() {
+  listOpen = new Set();
+  listShown = new Set();
+  plan = { events: null, tasks: null };
+  await Promise.race([call(() => api.closeList()), pause(WINDOW_ANSWERS_MS)]);
+  await pause(100);
+  wings = [];
+  movingSide = null;
+  moving = false;
+  try { redraw(); } catch { /* drawn again with the next news */ }
+}
+
 /** @returns {Promise<boolean>} false: no room there after all */
 async function grow({ side, size }) {
-  const before = { width: window.innerWidth, height: window.innerHeight };
-  const now = () => (across(side) === 'width' ? window.innerWidth : window.innerHeight);
   const wing = { side, size };
   movingSide = side;
   wings.push(wing);
   measure(); // holds the calendar where it is
-  await call(() => api.openList(side));
-  if (await windowIs({ ...before, [across(side)]: before[across(side)] + size })) {
-    wing.size = now() - before[across(side)]; // with a zoomed screen, not always to the pixel
-    movingSide = null;
-    return true;
+  const more = await resized(side, () => api.openList(side));
+  if (more >= GROWN_MIN) wing.size = more;
+  else {
+    call(() => api.closeList(side)); // should it come later
+    wings = wings.filter((w) => w !== wing);
   }
-  await call(() => api.closeList(side));
-  await windowIs(before);
-  wings.pop();
   movingSide = null;
-  return false;
+  return more >= GROWN_MIN;
 }
 
-async function shrink({ side, size }) {
+async function shrink({ side }) {
   movingSide = side;
   measure();
-  const to = { width: window.innerWidth, height: window.innerHeight };
-  to[across(side)] -= size;
-  await call(() => api.closeList(side));
-  await windowIs(to);
+  await resized(side, () => api.closeList(side));
   wings = wings.filter((w) => w.side !== side);
   movingSide = null;
   measure();
