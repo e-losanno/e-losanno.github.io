@@ -1094,9 +1094,10 @@ async function start() {
     document.documentElement.dataset.note = note;
     document.documentElement.dataset.bg = background;
     if (['side', 'tasksSide', 'arrow'].some((k) => look[k] !== before[k])) openList(false);
-    renderUpcoming(); // the arrow points to that side
-    if (document.documentElement.dataset.theme === theme) return;
+    const themed = document.documentElement.dataset.theme !== theme;
     document.documentElement.dataset.theme = theme;
+    renderUpcoming(); // the arrow points to that side, and a decorated note holds fewer rows
+    if (!themed) return;
     renderGrid(); // the decorations take a little room
     fitSnow(); // the grid may move without changing size
     syncWriteButtons();

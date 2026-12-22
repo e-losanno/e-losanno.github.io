@@ -359,7 +359,7 @@ button:disabled { cursor: default; opacity: .45; }
   --err: #a30f15;
   --fold: 13px;
   margin-top: 4px;
-  padding: 6px 10px 10px;
+  padding: 6px 10px 13px;
   border: 0;
   color: var(--ink);
   text-shadow: none;
@@ -377,6 +377,9 @@ button:disabled { cursor: default; opacity: .45; }
   height: var(--fold);
   background: linear-gradient(135deg, rgba(0, 0, 0, .28), rgba(0, 0, 0, .12) 50%, transparent 0), linear-gradient(135deg, var(--paper) 50%, transparent 0);
 }
+
+/* Inside the calendar every pixel counts. */
+:root:not([data-note=none]) .list .paper { --fold: 9px; padding-bottom: 9px; }
 
 /* On a side of its own the note is all there is. */
 :root:not([data-note=none]) #todo { padding: 0; border-radius: 0; background: none; box-shadow: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
@@ -731,3 +734,48 @@ button:disabled { cursor: default; opacity: .45; }
 
 [data-theme=christmas]:where(.small) .wid { padding-top: 17px; }
 [data-theme=christmas]:where(.small) .c[data-date$="-12-25"] .n::after { position: absolute; top: 0; right: 0; content: "🎄"; font-size: 8px; line-height: 10px; }
+
+/* The to-do list: lights along the top of the note, snow on the paper, a
+   present by the title and the circles as baubles, in the garland's colours. */
+[data-theme=christmas] { --bauble-1: #c62828; --bauble-2: #1f7a43; --bauble-3: #a06a00; }
+[data-theme=christmas][data-bg=clear][data-note=none] .out,
+[data-theme=christmas][data-bg=clear][data-note=none] .list { --bauble-1: #ff8a84; --bauble-2: #7fe0a3; --bauble-3: #ffd479; }
+
+[data-theme=christmas] .tasks-title::after { content: " 🎁"; font-weight: 400; text-decoration: none; }
+
+[data-theme=christmas] .task .tick { position: relative; border-color: var(--bauble); }
+[data-theme=christmas] .task { --bauble: var(--bauble-1); }
+[data-theme=christmas] .task:nth-child(3n) { --bauble: var(--bauble-2); }
+[data-theme=christmas] .task:nth-child(3n + 1) { --bauble: var(--bauble-3); }
+[data-theme=christmas] .task.done .tick { background: var(--bauble); }
+
+[data-theme=christmas] .task .tick::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 5px;
+  height: 3px;
+  margin-left: -2.5px;
+  border-radius: 1px 1px 0 0;
+  background: var(--bauble);
+}
+
+[data-theme=christmas]:not([data-note=none]) .paper {
+  isolation: isolate;
+  padding-top: 17px;
+  background:
+    url("garland.svg") 0 0 / 96px 16px repeat-x,
+    linear-gradient(-45deg, transparent calc(var(--fold) * .7071), var(--paper) 0);
+}
+
+[data-theme=christmas]:not([data-note=none]) #todo .paper { padding-top: 19px; }
+
+[data-theme=christmas]:not([data-note=none]) .paper::before {
+  content: "";
+  position: absolute;
+  inset: 14px 0 var(--fold);
+  z-index: -1;
+  background: rgba(255, 255, 255, .85);
+  mask: url("snow.svg") 0 0 / 160px 160px;
+}

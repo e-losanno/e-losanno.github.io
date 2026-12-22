@@ -1113,6 +1113,48 @@ try {
     }));
   });
 
+  separate('Christmas theme on the to-do list: decorated, nothing cut, plain again after', async () => {
+    const room = (side, size) => ({ side, size });
+    const cases = [
+      [260, 380, { events: room('left', 246), tasks: room('right', 246) }, { side: 'left', tasksSide: 'right', note: 'yellow' }],
+      [260, 380, null, { note: 'green' }], // all inside
+      [380, 480, { events: room('bottom', 290), tasks: room('bottom', 290) }, { note: 'pink' }],
+      [240, 260, { events: null, tasks: room('top', 190) }, { tasksSide: 'top', arrow: 'tasks', note: 'blue' }],
+      [260, 380, { events: room('left', 246), tasks: room('right', 246) }, { side: 'left', tasksSide: 'right', note: 'none' }],
+      [460, 600, { events: null, tasks: room('right', 246) }, { tasksSide: 'right', note: 'purple', background: 'solid' }],
+    ];
+    await Promise.all(cases.map(async ([width, height, plan, look], n) => {
+      const { ctx2, p2, setLook, push } = await widget(width, height, plan || { events: null, tasks: null }, look);
+      await push({ items: TODO, error: '' });
+      await p2.locator('.toggle').click();
+      await p2.waitForSelector('.paper .task');
+      const read = () => p2.evaluate(() => {
+        const paper = document.querySelector('.paper');
+        const box = paper.parentElement;
+        const own = getComputedStyle(paper);
+        const last = [...paper.querySelectorAll('.task')].pop().getBoundingClientRect().bottom;
+        const ticks = [...paper.querySelectorAll('.tick')].map((t) => getComputedStyle(t).borderTopColor);
+        return { tasks: ticks.length, colours: new Set(ticks).size, cut: Math.max(last, paper.getBoundingClientRect().bottom) - box.getBoundingClientRect().bottom, lights: own.backgroundImage.includes('garland'), snow: getComputedStyle(paper, '::before').content !== 'none', gift: getComputedStyle(paper.querySelector('.tasks-title'), '::after').content.includes('🎁'), headTop: paper.querySelector('.tasks-title').getBoundingClientRect().top - paper.getBoundingClientRect().top, moving: document.getAnimations().length };
+      });
+      const plain = await read();
+      eq([plain.lights, plain.snow, plain.gift, plain.colours], [false, false, false, 1], `case ${n}: plain`);
+      await setLook({ ...look, theme: 'christmas' }); // with the list open
+      const r = await read();
+      const info = `case ${n}: ${JSON.stringify(r)}`;
+      const paper = look.note !== 'none';
+      eq([r.lights, r.snow, r.gift, r.moving], [paper, paper, true, 0], info);
+      ok(r.tasks >= 1 && r.colours === Math.min(3, r.tasks), `baubles, ${info}`);
+      ok(r.cut <= 0.5, `cut, ${info}`);
+      ok(!paper || r.headTop >= 14, `title under the lights, ${info}`);
+      await p2.locator('.paper .tick').first().click();
+      await p2.mouse.move(1, 1);
+      await p2.screenshot({ path: path.join(OUT, `natale-dafare-${n}.png`) });
+      await setLook({ ...look, theme: 'none' });
+      eq((await read()).lights, false, `case ${n}: plain again`);
+      await ctx2.close();
+    }));
+  });
+
   separate('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {
     for (const [width, height, background] of [[460, 600, 'clear'], [460, 600, 'solid'], [260, 380, 'clear']]) {
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
