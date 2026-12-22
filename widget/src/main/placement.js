@@ -67,7 +67,7 @@ export function roomFor(bounds, side, area, tasks = false) {
  *   the same side for both: one list; null: inside the window
  */
 export function planRooms(bounds, { side, tasksSide, arrow }, area, tasks) {
-  if (!tasks) return { events: roomFor(bounds, side, area), tasks: null };
+  if (!tasks || tasksSide === 'free') return { events: roomFor(bounds, side, area), tasks: null };
   const own = tasksSide === 'same' ? side : tasksSide;
   if (arrow === 'tasks') return { events: null, tasks: roomFor(bounds, own, area, true) };
   const todo = own === side ? null : roomFor(bounds, own, area, true);
@@ -87,4 +87,25 @@ export function withRoom(bounds, { side, size }, sign = 1) {
   if (side === 'right') return { ...bounds, width: bounds.width + d };
   if (side === 'top') return { ...bounds, y: bounds.y - d, height: bounds.height + d };
   return { ...bounds, height: bounds.height + d };
+}
+
+const GRIP = 40; // enough of a window to take it back
+
+/** Whether it can be seen and moved: not left on a screen that is no longer there. */
+export function withinReach(b, areas) {
+  return areas.some((a) =>
+    b.x + b.width >= a.x + GRIP && b.x <= a.x + a.width - GRIP && b.y >= a.y - GRIP / 2 && b.y <= a.y + a.height - GRIP);
+}
+
+/** A place for a new sticky note: beside the calendar, each a little lower than those already there. */
+export function placeBeside(calendar, { width, height }, area, taken = []) {
+  const right = calendar.x + calendar.width;
+  const x = right + width <= area.x + area.width ? right : Math.max(area.x, calendar.x - width);
+  const lowest = Math.max(area.y, area.y + area.height - height);
+  const free = (at) => !taken.some((t) => Math.abs(t.x - at.x) < 20 && Math.abs(t.y - at.y) < 20);
+  for (let i = 0; i < 12; i++) {
+    const at = { x: Math.max(area.x, Math.min(x + 12 * (i % 6), area.x + area.width - width)), y: Math.min(calendar.y + 34 * i, lowest) };
+    if (free(at)) return { ...at, width, height };
+  }
+  return { x, y: Math.min(calendar.y, lowest), width, height };
 }

@@ -43,6 +43,24 @@ contextBridge.exposeInMainWorld('calendarApi', {
     if (typeof cb !== 'function') return;
     ipcRenderer.on('askTasks', () => cb());
   },
+  /** The to-do list becomes a window of its own, or goes back to the calendar. */
+  detachTasks: (rect) => ipcRenderer.invoke('detachTasks', rect),
+  attachTasks: () => ipcRenderer.invoke('attachTasks'),
+  onShowTasks: (cb) => {
+    if (typeof cb !== 'function') return;
+    ipcRenderer.on('showTasks', () => cb());
+  },
+  // In the window of a sticky note:
+  getPostit: () => ipcRenderer.invoke('getPostit'),
+  foldPostit: (folded, height) => ipcRenderer.invoke('foldPostit', folded, height),
+  onNote: (cb) => {
+    if (typeof cb !== 'function') return;
+    ipcRenderer.on('note', (_event, note) => cb(note));
+  },
+  writeNote: (text) => ipcRenderer.invoke('writeNote', text),
+  colorNote: (color) => ipcRenderer.invoke('colorNote', color),
+  removeNote: () => ipcRenderer.invoke('removeNote'),
+  newNote: () => ipcRenderer.invoke('newNote'),
   refresh: () => ipcRenderer.invoke('refresh'),
   timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 });

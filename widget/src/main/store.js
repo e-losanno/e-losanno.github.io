@@ -56,6 +56,16 @@ export class Store {
     else fs.rmSync(this._path('tasks.json'), { force: true });
   }
 
+  /** The sticky notes with free text. */
+  getNotes() {
+    const n = this._readJson('notes.json');
+    return Array.isArray(n) ? n : [];
+  }
+
+  setNotes(notes) {
+    this._write('notes.json', JSON.stringify(notes));
+  }
+
   getSecret(name) {
     try {
       return JSON.parse(this.crypto.decrypt(fs.readFileSync(this._path(`${name}.bin`))));

@@ -3,7 +3,7 @@
 import S, { fmt } from '../shared/strings.js';
 import { buildMonthGrid, nextEvents } from '../shared/month.js';
 import { validateForm, eventToForm } from '../shared/form.js';
-import { toLook, isSmall, isLow, SIDES } from '../shared/look.js';
+import { toLook, arrowsFor, isSmall, isLow, SIDES } from '../shared/look.js';
 import { COLOR_CHOICES, EVENT_COLORS } from '../shared/colors.js';
 import { REPEATS } from '../shared/recurrence.js';
 import { newEventId, localDay, eventDays } from '../shared/events.js';
@@ -11,6 +11,8 @@ import { newEventId, localDay, eventDays } from '../shared/events.js';
 const api = window.calendarApi;
 const tz = (api && api.timeZone) || Intl.DateTimeFormat().resolvedOptions().timeZone;
 const $ = (id) => document.getElementById(id);
+/** This page is the to-do list in a window of its own, without the calendar. */
+const FREE = new URLSearchParams(location.search).get('view') === 'todo';
 
 const NOTICE_MS = 12_000;
 const HIDE_LIST_MS = 8_000;
@@ -43,9 +45,9 @@ let signInSeq = 0;
 let notice = '';
 let noticeTimer = null;
 let editingTold = false;
-/** The coming events are private: shown on request, hidden again when the mouse leaves. */
-let listOpen = false; // as asked for
-let listShown = false; // as it is
+/** 'events' and 'tasks' are private: shown on request, hidden again when the mouse leaves. */
+let listOpen = new Set(); // as asked for
+let listShown = new Set(); // as it is
 let listJob = Promise.resolve();
 /** The sides where the lists open, and what the arrow opens: see look.js. */
 let look = toLook();
@@ -53,8 +55,11 @@ let look = toLook();
 let plan = { events: null, tasks: null };
 /** Sides where the window has grown for them, and by how much. */
 let wings = [];
-/** The window is getting or losing a room. */
+/** The window is getting or losing a room, on this side at the moment. */
 let moving = false;
+let movingSide = null;
+/** Free on the desktop: only the first line shows. */
+let folded = false;
 /** Size of the calendar: the window without the room. */
 let cal = { width: window.innerWidth, height: window.innerHeight };
 let small = false;
@@ -181,6 +186,7 @@ function render() {
 }
 
 function renderHeader() {
+  if (FREE) return;
   const name = S.months[view.month0];
   $('month-title').textContent = `${small ? name.slice(0, 3) : name} ${view.year}`;
   $('add').textContent = small ? '+' : S.addEvent;
@@ -189,6 +195,7 @@ function renderHeader() {
 }
 
 function renderGrid() {
+  if (FREE) return;
   const grid = $('grid');
   const cells = buildMonthGrid(view.year, view.month0, state.events, today(), tz);
   grid.replaceChildren(...cells.map(cellNode));
@@ -240,36 +247,73 @@ function fitCell(node) {
   }
 }
 
-function renderUpcoming() {
-  const [list, out, todo] = [$('upcoming'), $('out'), $('todo')];
-  const shown = listShown && !moving;
-  while (list.children.length > 1) list.lastChild.remove(); // all but the arrow
-  const onlyTasks = !!state.tasks && look.arrow === 'tasks';
-  document.documentElement.dataset.side = onlyTasks && look.tasksSide !== 'same' ? look.tasksSide : look.side;
-  const toggle = $('upcoming-toggle');
-  const [show, hide] = onlyTasks ? [S.tasks.show, S.tasks.hide] : [S.showUpcoming, S.hideUpcoming];
-  toggle.setAttribute('aria-expanded', String(listShown));
-  toggle.title = listShown ? hide : show;
-  toggle.setAttribute('aria-label', toggle.title);
+function renderArrows() {
+  const arrows = arrowsFor(look, !!state.tasks);
+  for (const [i, node] of [$('upcoming-toggle'), $('todo-toggle')].entries()) {
+    const arrow = arrows[i];
+    node.hidden = !arrow;
+    if (!arrow) continue;
+    const open = arrow.opens.every((k) => listOpen.has(k));
+    const [show, hide] = arrow.opens[0] === 'tasks' ? [S.tasks.show, S.tasks.hide] : [S.showUpcoming, S.hideUpcoming];
+    node.dataset.side = arrow.side; // it points to where the list opens
+    node.setAttribute('aria-expanded', String(open));
+    node.title = open ? hide : show;
+    node.setAttribute('aria-label', node.title);
+  }
+}
 
+function renderUpcoming() {
+  if (FREE) { renderFree(); return; }
+  renderArrows();
+  const [list, out, todo] = [$('upcoming'), $('out'), $('todo')];
+  while (list.children.length > 1) list.lastChild.remove(); // all but the arrows
+  const events = listShown.has('events');
+  const tasks = listShown.has('tasks') && !!state.tasks && look.tasksSide !== 'free';
   const eventsBox = plan.events ? out : list;
-  const tasksBox = plan.tasks && plan.tasks.side !== plan.events?.side ? todo : eventsBox;
-  const used = shown ? [!onlyTasks && eventsBox, state.tasks && tasksBox].filter(Boolean) : [];
+  const together = events && plan.tasks?.side === plan.events?.side;
+  const tasksBox = together ? eventsBox : plan.tasks ? todo : list;
+  const used = [events && eventsBox, tasks && tasksBox];
   for (const [box, room] of [[out, plan.events], [todo, plan.tasks]]) {
     box.replaceChildren();
     box.hidden = !used.includes(box);
     if (room) box.dataset.at = room.side;
   }
   list.classList.toggle('open', used.includes(list));
-  if (!shown) return;
 
-  const rows = onlyTasks ? [] : eventsSection(eventsBox);
-  const taskRows = state.tasks ? tasksSection(tasksBox, tasksBox !== list ? TASK_ROWS_OUT : rows.length ? TASK_ROWS : TASK_ROWS_ALONE) : [];
+  const rows = events ? eventsSection(eventsBox) : [];
+  const taskRows = tasks ? tasksSection(tasksBox, tasksBox !== list ? TASK_ROWS_OUT : events ? TASK_ROWS : TASK_ROWS_ALONE) : [];
   if (tasksBox === eventsBox) fit(eventsBox, rows, taskRows);
   else {
     fit(eventsBox, rows, []);
     fit(tasksBox, [], taskRows);
   }
+}
+
+/** The to-do list in a window of its own. */
+function renderFree() {
+  const box = $('todo');
+  const scrolled = box.querySelector('.rows')?.scrollTop ?? 0;
+  box.dataset.at = 'free';
+  box.replaceChildren();
+  box.hidden = !state.tasks;
+  if (!state.tasks) return;
+  tasksSection(box, Infinity);
+  if (GATES.has(state.status)) box.querySelector('.rows').replaceChildren(el('p', { cls: 'hint', text: S.tasks.signedOut }));
+  if (notice) box.firstChild.append(el('div', { cls: 'notice', text: notice, attrs: { role: 'status' } }));
+  box.querySelector('.rows').scrollTop = scrolled;
+  syncWriteButtons();
+}
+
+function setFolded(value) {
+  folded = value;
+  document.documentElement.dataset.folded = String(folded);
+  renderFree();
+  if (folded) tellFold();
+}
+
+/** Tells the window whether only the first line shows, and how high that is. */
+function tellFold() {
+  return call(() => api.foldPostit(folded, $('todo').offsetHeight + 2 * WINDOW_MARGIN));
 }
 
 /** Too many for the space: the longer of the two gives way. */
@@ -309,20 +353,33 @@ function shownTasks() {
 /** Appends the to-do list, on its sticky note, to an open list. @returns {HTMLElement[]} its rows */
 function tasksSection(box, max) {
   const { items, error } = state.tasks;
-  const title = button(items.length ? fmt(S.tasks.count, { n: items.length }) : S.tasks.title, 'tasks-title',
-    () => openView(taskListView()), { title: S.tasks.all });
-  const add = writeAction(button('+', 'task-add', () => openView(taskFormView()), { 'aria-label': S.tasks.add }));
-  const paper = el('div', { cls: 'paper' }, el('div', { cls: 'tasks-head' }, title, add));
+  const text = items.length ? fmt(S.tasks.count, { n: items.length }) : S.tasks.title;
+  const add = writeAction(button('+', 'tool', () => openView(taskFormView()), { 'aria-label': S.tasks.add }));
+  add.id = 'task-add';
+  const label = FREE ? S.tasks.attach : S.tasks.detach;
+  const pin = button('', `tool icon pin${FREE ? '' : ' off'}`, () => {
+    if (FREE) { call(() => api.attachTasks()); return; }
+    const { x, y, width, height } = (box === $('todo') ? box : paper).getBoundingClientRect();
+    call(() => api.detachTasks({ x, y, width, height }));
+  }, { title: label, 'aria-label': label });
+  const head = FREE
+    ? [button('', 'toggle fold', () => { setFolded(!folded); if (!folded) tellFold(); },
+      { 'data-side': 'bottom', 'aria-expanded': String(!folded), title: folded ? S.notes.unfold : S.notes.fold, 'aria-label': folded ? S.notes.unfold : S.notes.fold }),
+    el('span', { cls: 'tasks-title', text })] // the window is moved from here
+    : [button(text, 'tasks-title', () => openView(taskListView()), { title: S.tasks.all })];
+  const paper = el('div', { cls: 'paper' }, el('div', { cls: 'tasks-head' }, ...head, pin, add));
+  const list = FREE ? el('div', { cls: 'rows' }) : paper;
+  if (FREE) paper.append(list);
   box.append(paper);
   if (error) {
-    paper.append(el('div', { cls: 'empty' }, document.createTextNode(`${S.tasks.notReady} `),
+    list.append(el('div', { cls: 'empty' }, document.createTextNode(`${S.tasks.notReady} `),
       button(S.tasks.fix, 'link', () => openView(tasksSetupView()))));
     return [];
   }
   const tasks = shownTasks().slice(0, max);
-  if (!tasks.length) paper.append(el('div', { cls: 'empty', text: S.tasks.none }));
+  if (!tasks.length) list.append(el('div', { cls: 'empty', text: S.tasks.none }));
   const rows = tasks.map(taskRow);
-  paper.append(...rows);
+  list.append(...rows);
   return rows;
 }
 
@@ -357,6 +414,7 @@ function redrawTasks() {
 
 /** The snow of the Christmas theme ends with the calendar, or with the list when it is open. */
 function fitSnow() {
+  if (FREE) return;
   const end = $($('upcoming').classList.contains('open') ? 'upcoming' : 'grid').getBoundingClientRect().bottom;
   $('widget').style.setProperty('--snow-height', `${Math.ceil(end - $('widget').getBoundingClientRect().top)}px`);
 }
@@ -374,6 +432,10 @@ function measure() {
   root.classList.toggle('low', low);
   if (wings.length) root.dataset.out = wings.map((w) => w.side).join(' ');
   else delete root.dataset.out;
+  // The calendar holds on to the edge opposite to the one that moves.
+  const hold = (a, b) => (movingSide === a || (movingSide !== b && grown(a) && !grown(b)) ? b : a);
+  root.dataset.holdX = hold('left', 'right');
+  root.dataset.holdY = hold('top', 'bottom');
   root.style.setProperty('--cal-w', `${cal.width - 2 * WINDOW_MARGIN}px`);
   root.style.setProperty('--cal-h', `${cal.height - 2 * WINDOW_MARGIN}px`);
   for (const s of SIDES) root.style.setProperty(`--${s}`, `${grown(s)}px`);
@@ -420,30 +482,36 @@ async function windowIs({ width, height }) {
   return near();
 }
 
-function openList(open) {
+/** @param {string[]} [kinds] what to open or close */
+function openList(open, kinds = ['events', 'tasks']) {
   clearTimeout(hideListTimer);
-  listOpen = open;
+  listOpen = new Set(open ? [...listOpen, ...kinds] : [...listOpen].filter((k) => !kinds.includes(k)));
+  renderArrows();
   listJob = listJob.then(syncList);
 }
 
 /** One at a time: opens or closes the lists, in the window or outside the calendar. */
 async function syncList() {
-  if (listShown === listOpen) return;
-  listShown = listOpen;
-  ticked.clear();
-  if (listShown) {
-    plan = { events: null, tasks: null, ...(await call(() => api.planList())) };
-    // One side at a time, so that the calendar can hold on to the opposite edge.
-    for (const side of ['left', 'top', 'right', 'bottom']) {
-      const wanted = ['events', 'tasks'].filter((k) => plan[k]?.side === side && plan[k].size > 0);
-      if (wanted.length && !(await grow(plan[wanted[0]]))) for (const k of wanted) plan[k] = null;
-    }
-  } else {
-    moving = true;
-    renderUpcoming();
-    while (wings.length) await shrink();
-    plan = { events: null, tasks: null };
+  const wanted = listOpen;
+  const more = [...wanted].some((k) => !listShown.has(k));
+  if (!more && wanted.size === listShown.size) return;
+  if (!wanted.has('tasks')) ticked.clear();
+  const next = more ? { events: null, tasks: null, ...(await call(() => api.planList())) } : plan;
+  // The calendar was moved since the first one opened, and there is room elsewhere: all of them again.
+  const elsewhere = [...listShown].some((k) => plan[k]?.side !== next[k]?.side);
+  const staying = elsewhere ? [] : [...listShown].filter((k) => wanted.has(k));
+  listShown = new Set(staying);
+  moving = true;
+  renderUpcoming();
+  const kept = staying.map((k) => plan[k]?.side);
+  for (const wing of wings.toReversed()) if (!kept.includes(wing.side)) await shrink(wing);
+  plan = next;
+  for (const kind of wanted) {
+    const room = plan[kind];
+    if (!room || !SIDES.includes(room.side) || grown(room.side) || (room.size > 0 && await grow(room))) continue;
+    for (const k of ['events', 'tasks']) if (plan[k]?.side === room.side) plan[k] = null; // inside, then
   }
+  listShown = wanted;
   moving = false;
   redraw();
 }
@@ -453,27 +521,31 @@ async function grow({ side, size }) {
   const before = { width: window.innerWidth, height: window.innerHeight };
   const now = () => (across(side) === 'width' ? window.innerWidth : window.innerHeight);
   const wing = { side, size };
-  moving = true;
+  movingSide = side;
   wings.push(wing);
   measure(); // holds the calendar where it is
   await call(() => api.openList(side));
   if (await windowIs({ ...before, [across(side)]: before[across(side)] + size })) {
     wing.size = now() - before[across(side)]; // with a zoomed screen, not always to the pixel
+    movingSide = null;
     return true;
   }
   await call(() => api.closeList(side));
   await windowIs(before);
   wings.pop();
+  movingSide = null;
   return false;
 }
 
-async function shrink() {
-  const { side, size } = wings.at(-1);
+async function shrink({ side, size }) {
+  movingSide = side;
+  measure();
   const to = { width: window.innerWidth, height: window.innerHeight };
   to[across(side)] -= size;
   await call(() => api.closeList(side));
   await windowIs(to);
-  wings.pop();
+  wings = wings.filter((w) => w.side !== side);
+  movingSide = null;
   measure();
 }
 
@@ -484,6 +556,7 @@ function stamp(ms) {
 }
 
 function renderStatus() {
+  if (FREE) return;
   const bar = $('status');
   const { status, lastSync } = state;
   bar.classList.toggle('plain', status === 'ok' && !notice); // only the time of the last update
@@ -585,6 +658,7 @@ function closeAll() {
 
 /** Setup and sign-in cover the calendar until the status moves on. */
 function syncGate() {
+  if (FREE) return; // the calendar asks
   const gate = GATES.has(state.status) ? state.status : null;
   $('widget').classList.toggle('gated', !!gate);
   if (gate === gateShown) return;
@@ -946,7 +1020,7 @@ function tasksSetupView() {
         return;
       }
       if (stack.at(-1) === build) closeAll();
-      openList(true);
+      if (!FREE) openList(true);
     }, { id: 't-signin' });
     return card('steps',
       el('h2', { text: S.tasks.turnOn }),
@@ -1045,12 +1119,19 @@ function init() {
   $('today').textContent = S.today;
   $('today').addEventListener('click', () => { const t = monthOf(today()); goToMonth(t.year, t.month0); });
   $('upcoming').setAttribute('aria-label', S.upcoming);
-  $('upcoming-toggle').addEventListener('click', () => openList(!listOpen));
+  ['upcoming-toggle', 'todo-toggle'].forEach((id, i) => $(id).addEventListener('click', () => {
+    const { opens } = arrowsFor(look, !!state.tasks)[i];
+    openList(!opens.every((k) => listOpen.has(k)), opens);
+  }));
   api.onCloseList(() => openList(false));
+  api.onShowTasks(() => openList(true, arrowsFor(look, !!state.tasks).find((a) => a.opens.includes('tasks'))?.opens));
   api.onAskTasks(() => { if (!stack.at(-1)?.isTasksSetup) openView(tasksSetupView()); });
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(hideListTimer);
-    hideListTimer = setTimeout(() => openList(false), HIDE_LIST_MS);
+    hideListTimer = setTimeout(() => {
+      if (!FREE) openList(false);
+      else if (ticked.size) { ticked.clear(); renderUpcoming(); }
+    }, HIDE_LIST_MS);
   });
   document.documentElement.addEventListener('mouseenter', () => clearTimeout(hideListTimer));
   $('overlay').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismiss(); });
@@ -1078,13 +1159,19 @@ function init() {
 
 function showNotice(text) {
   notice = typeof text === 'string' ? text : '';
-  renderStatus();
+  renderNotice();
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => { notice = ''; renderStatus(); }, NOTICE_MS);
+  noticeTimer = setTimeout(() => { notice = ''; renderNotice(); }, NOTICE_MS);
+}
+
+function renderNotice() {
+  if (FREE) renderUpcoming();
+  else renderStatus();
 }
 
 async function start() {
   if (!api) return;
+  if (FREE) document.documentElement.dataset.view = 'todo';
   measure();
   init();
   const setLook = (l) => {
@@ -1097,6 +1184,7 @@ async function start() {
     const themed = document.documentElement.dataset.theme !== theme;
     document.documentElement.dataset.theme = theme;
     renderUpcoming(); // the arrow points to that side, and a decorated note holds fewer rows
+    if (themed && folded) tellFold();
     if (!themed) return;
     renderGrid(); // the decorations take a little room
     fitSnow(); // the grid may move without changing size
@@ -1111,6 +1199,7 @@ async function start() {
   for (const id of ['grid', 'upcoming', 'status']) below.observe($(id));
   api.onNotice(showNotice);
   setLook(await call(() => api.getLook()));
+  if (FREE) setFolded((await call(() => api.getPostit()))?.folded === true);
   let pushed = false;
   api.onState((s) => { pushed = true; setState(s); });
   const s = await call(() => api.getState());

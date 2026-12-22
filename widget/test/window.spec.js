@@ -14,9 +14,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'widget-'));
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ bounds: START }));
 
-const app = await _electron.launch({
+const launch = () => _electron.launch({
   cwd: ROOT, args: ['.', `--user-data-dir=${dir}`, ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : [])], timeout: 20_000,
 });
+let app = await launch();
 let failed = 0;
 const problem = (text) => { failed++; console.log(`  FAIL ${text}`); };
 const near = (a, b, slack = 2) => Math.abs(a - b) <= slack;
@@ -25,7 +26,8 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
   await page.waitForSelector('.c');
-  const bounds = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
+  await app.evaluate(({ BrowserWindow }) => { [globalThis.calendarWindow] = BrowserWindow.getAllWindows(); });
+  const bounds = () => app.evaluate(({ BrowserWindow }) => globalThis.calendarWindow.getBounds());
   // Some appointments, without signing in to anything.
   const showState = (tasks) => app.evaluate(({ BrowserWindow }, todo) => {
     const day = 86400000;
@@ -33,13 +35,13 @@ try {
       const start = new Date(Date.now() + (i + 1) * day).toISOString();
       return { id: `e${i}`, calendarId: 'c', title: `Appuntamento ${i + 1}`, start, end: start, allDay: false, color: '#0a5cff', note: '', location: '', canEdit: true, fromGmail: false };
     });
-    BrowserWindow.getAllWindows()[0].webContents.send('state', { status: 'ok', lastSync: Date.now(), events, calendars: [], tasks: todo });
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('state', { status: 'ok', lastSync: Date.now(), events, calendars: [], tasks: todo });
   }, tasks);
   await showState(null);
   // The menu opens with the right button; here it is only caught.
   await app.evaluate(({ BrowserWindow, Menu }) => {
     Menu.prototype.popup = function popup() { globalThis.widgetMenu = this; };
-    BrowserWindow.getAllWindows()[0].webContents.emit('context-menu', {}, { isEditable: false });
+    globalThis.calendarWindow.webContents.emit('context-menu', {}, { isEditable: false });
   });
   const pick = (menu, item) => app.evaluate((_e, [m, i]) => {
     globalThis.widgetMenu.items.find((x) => x.label === m).submenu.items.find((x) => x.label === i).click();
@@ -93,7 +95,7 @@ try {
   await page.locator('#upcoming-toggle').click();
   await settle();
   await app.evaluate(({ BrowserWindow }) => {
-    const w = BrowserWindow.getAllWindows()[0];
+    const w = globalThis.calendarWindow;
     const b = w.getBounds();
     w.setBounds({ ...b, x: b.x - 40, y: b.y - 30 });
     w.emit('moved');
@@ -116,7 +118,7 @@ try {
   // Below the calendar, above it at the end of the screen, inside it when there is no room for either.
   const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
   const moveTo = (to) => app.evaluate(({ BrowserWindow }, r) => {
-    const [w] = BrowserWindow.getAllWindows();
+    const w = globalThis.calendarWindow;
     w.setBounds(r);
     w.emit('moved');
   }, to);
@@ -142,23 +144,101 @@ try {
   const middle = { ...moved, x: area.x + Math.round((area.width - moved.width) / 2) };
   await moveTo(middle);
   await settle();
-  // On a side of its own, with the events on the opposite one or below, inside: the calendar never moves.
+  // On a side of its own, with the events on the opposite one or below, inside: each its
+  // arrow, in any order, and the calendar never moves.
   for (const [events, tasks] of [['left', 'right'], ['bottom', 'right'], ['bottom', 'left']]) {
     await pick(S.tray.side, S.tray.sides[events]);
     await pick(S.tray.tasksSide, S.tray.tasksSides[tasks]);
     await settle();
     const before = await calendarOnScreen();
-    await page.locator('#upcoming-toggle').click();
-    await settle();
-    const at = await page.evaluate(() => ({ out: document.documentElement.dataset.out, todo: document.querySelector('#todo').dataset.at, tasks: document.querySelectorAll('#todo .task').length, rows: document.querySelectorAll('.row').length }));
-    console.log(`  events ${events}, tasks ${tasks}: ${JSON.stringify(await bounds())}, ${JSON.stringify(at)}`);
-    if (at.todo !== tasks || at.tasks !== 3 || !at.rows) problem(`to-do list on its own: ${JSON.stringify(at)}`);
-    if (!sameBounds(await calendarOnScreen(), before)) problem(`events ${events}, tasks ${tasks}: the calendar moved to ${JSON.stringify(await calendarOnScreen())}`);
-    await page.screenshot({ path: path.join(OUT, `finestra-foglietto-${events}-${tasks}.png`) });
-    await page.locator('#upcoming-toggle').click();
-    await settle();
-    if (!sameBounds(await bounds(), middle)) problem(`events ${events}, tasks ${tasks}, closed: ${JSON.stringify(await bounds())}`);
+    for (const first of ['todo-toggle', 'upcoming-toggle']) {
+      const second = first === 'todo-toggle' ? 'upcoming-toggle' : 'todo-toggle';
+      const seen = () => page.evaluate(() => ({ tasks: document.querySelectorAll('#todo .task').length, rows: document.querySelectorAll('.row').length }));
+      for (const [step, button, both] of [['first', first, false], ['both', second, true], ['one closed', first, false], ['closed', second, false]]) {
+        await page.locator(`#${button}`).click();
+        await settle();
+        const at = `events ${events}, tasks ${tasks}, ${first}, ${step}`;
+        const { tasks: n, rows } = await seen();
+        if (both ? n !== 3 || !rows : step === 'closed' ? n || rows : !n === !rows) problem(`${at}: ${n} tasks, ${rows} rows`);
+        if (!sameBounds(await calendarOnScreen(), before)) problem(`${at}: the calendar moved to ${JSON.stringify(await calendarOnScreen())}`);
+        if (both) await page.screenshot({ path: path.join(OUT, `finestra-foglietto-${events}-${tasks}.png`) });
+      }
+      if (!sameBounds(await bounds(), middle)) problem(`events ${events}, tasks ${tasks}, closed: ${JSON.stringify(await bounds())}`);
+    }
   }
+
+  // Detached from the calendar: a window of its own, on the same spot, that stays where it is put.
+  const list = { items: [1, 2, 3].map((i) => ({ id: `t${i}`, listId: 'L', title: `Cosa ${i}`, due: '', note: '' })), error: '' };
+  const windowOf = async (p) => {
+    const w = await app.browserWindow(p);
+    return { get: () => w.evaluate((x) => x.getBounds()), set: (b) => w.evaluate((x, to) => { x.setBounds(to); x.emit('moved'); }, b) };
+  };
+  await page.locator('#todo-toggle').click();
+  await settle();
+  const [at, w0] = [await page.locator('#todo').boundingBox(), await bounds()];
+  const opening = app.waitForEvent('window');
+  await page.locator('#todo .pin').click();
+  const todo = await opening;
+  todo.setDefaultTimeout(5000);
+  await todo.waitForSelector('#todo .hint');
+  if ((await todo.locator('#todo .hint').textContent()) !== S.tasks.signedOut) problem('signed out: the free list does not say so');
+  await showState(list);
+  await todo.waitForSelector('#todo .task');
+  await settle();
+  const todoWindow = await windowOf(todo);
+  const spot = { x: w0.x + at.x - 6, y: w0.y + at.y - 6, width: at.width + 12, height: Math.max(220, at.height + 12) };
+  if (!sameBounds(await todoWindow.get(), spot)) problem(`detached at ${JSON.stringify(await todoWindow.get())}, was at ${JSON.stringify(spot)}`);
+  if (!sameBounds(await bounds(), middle)) problem(`detached, calendar: ${JSON.stringify(await bounds())}`);
+  if (await page.locator('#todo-toggle').isVisible()) problem('detached: the calendar still has its arrow');
+  await todo.evaluate(() => document.querySelector('.fold').click());
+  await settle();
+  const low = (await todoWindow.get()).height;
+  if (!(low > 35 && low < 75)) problem(`folded: ${low}`);
+  const away = { ...(await todoWindow.get()), x: area.x + 20, y: area.y + 30 };
+  await todoWindow.set(away);
+  await page.waitForTimeout(800);
+  await todo.locator('.fold').click();
+  await settle();
+  const open = await todoWindow.get();
+  if (!sameBounds(open, { ...away, height: spot.height })) problem(`open again: ${JSON.stringify(open)}`);
+  console.log(`  detached: ${JSON.stringify(spot)}, folded ${low}, moved ${JSON.stringify(open)}`);
+  await todo.screenshot({ path: path.join(OUT, 'finestra-staccata.png') });
+  const gone = todo.waitForEvent('close');
+  await todo.locator('.pin').click();
+  await gone;
+  await settle();
+  if (!(await page.locator('#todo').isVisible()) || (await page.locator('#todo').getAttribute('data-at')) !== 'left') problem('put back: not shown beside the calendar');
+  await page.locator('#todo-toggle').click();
+  await settle();
+  if (!sameBounds(await bounds(), middle)) problem(`put back, closed: ${JSON.stringify(await bounds())}`);
+
+  // A written note: from the menu, saved by itself, and one more from its "+".
+  const newNote = async (ask) => {
+    const next = app.waitForEvent('window');
+    await ask();
+    const p = await next;
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => document.querySelector('#fold')?.title);
+    await settle();
+    return p;
+  };
+  const note = await newNote(() => app.evaluate((_e, m) => { globalThis.widgetMenu.items.find((x) => x.label === m).click(); }, S.tray.newNote));
+  await note.locator('#text').fill('Codice cancello\n4471');
+  const noteWindow = await windowOf(note);
+  const noteAt = { ...(await noteWindow.get()), x: area.x + 300, y: area.y + 40 };
+  await noteWindow.set(noteAt);
+  const other = await newNote(() => note.locator('#add').click());
+  if (near((await (await windowOf(other)).get()).x, noteAt.x) && near((await (await windowOf(other)).get()).y, noteAt.y)) problem('the second note covers the first');
+  await other.locator('#text').fill('Da buttare');
+  await other.locator('#remove').click();
+  const thrown = other.waitForEvent('close');
+  await other.locator('#yes').click();
+  await thrown;
+  await page.waitForTimeout(800);
+  const notes = JSON.parse(fs.readFileSync(path.join(dir, 'notes.json'), 'utf8'));
+  if (notes.length !== 1 || notes[0].text !== 'Codice cancello\n4471') problem(`notes saved: ${JSON.stringify(notes)}`);
+  await note.screenshot({ path: path.join(OUT, 'finestra-nota.png') });
+
   await moveTo(moved);
   await pick(S.tray.note, S.tray.notes.pink);
   await pick(S.tray.arrow, S.tray.arrows.tasks);
@@ -171,6 +251,31 @@ try {
   if (saved.arrow !== 'tasks' || saved.tasksSide !== 'left' || saved.note !== 'pink') problem(`saved ${JSON.stringify(saved)}`);
   if (saved.tasks !== true) problem('to-do list not saved as on');
   if (saved.side !== 'right') problem(`side saved as ${saved.side}`);
+  const places2 = saved.postits;
+  if (!sameBounds(places2[notes[0].key], noteAt) || Object.keys(places2).length !== 2) problem(`places saved: ${JSON.stringify(places2)}`);
+
+  // Closed and opened again: the note is where it was, with its text.
+  // One written on the phone shows only its first line here.
+  await app.close();
+  fs.writeFileSync(path.join(dir, 'notes.json'), JSON.stringify([...notes, { key: 'g1', id: 'g1', listId: 'L', text: 'Dal telefono', dirty: false }]));
+  app = await launch();
+  const mine = 'Codice cancello\n4471';
+  const heights = {};
+  let again = null;
+  for (const until = Date.now() + 15_000; Object.keys(heights).length < 2 && Date.now() < until; await new Promise((r) => { setTimeout(r, 200); })) {
+    for (const p of app.windows().filter((x) => x.url().includes('note.html'))) {
+      const text = await p.evaluate(() => document.querySelector('#text')?.value);
+      if (text) heights[text] = (await (await windowOf(p)).get()).height;
+      if (text === mine) again = p;
+    }
+  }
+  if (!(heights['Dal telefono'] < 75)) problem(`the note from the phone is open: ${JSON.stringify(heights)}`);
+  if (!again) problem('the note did not come back');
+  else {
+    const back = await (await windowOf(again)).get();
+    if (!sameBounds(back, noteAt)) problem(`the note came back at ${JSON.stringify(back)}`);
+    console.log(`  note after a restart: ${JSON.stringify(back)}`);
+  }
 } catch (e) {
   problem(String(e?.stack || e));
 } finally {

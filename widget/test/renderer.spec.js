@@ -114,6 +114,16 @@ function installFake(strings) {
     openTasksPage: () => call('openTasksPage', [], undefined),
     signInForTasks: () => call('signInForTasks', [], { ok: true }),
     onAskTasks: (cb) => { window.__fake.askTasks = cb; },
+    onShowTasks: (cb) => { window.__fake.showTasks = cb; },
+    detachTasks: (rect) => call('detachTasks', [rect], undefined),
+    attachTasks: () => call('attachTasks', [], undefined),
+    getPostit: async () => window.__fake.postit || {},
+    foldPostit: async (folded, height) => { calls.push({ name: 'foldPostit', args: [folded, height] }); },
+    onNote: (cb) => { window.__fake.note = cb; },
+    writeNote: async (text) => { calls.push({ name: 'writeNote', args: [text] }); },
+    colorNote: async (color) => { calls.push({ name: 'colorNote', args: [color] }); },
+    removeNote: async () => { calls.push({ name: 'removeNote', args: [] }); },
+    newNote: async () => { calls.push({ name: 'newNote', args: [] }); },
     timeZone: 'Europe/Rome',
   };
 }
@@ -215,22 +225,22 @@ try {
 
   await check('upcoming events are hidden until asked for', async () => {
     eq(await page.locator('.list').innerText(), '', 'only the arrow');
-    eq(await page.locator('.list .toggle').getAttribute('aria-label'), S.showUpcoming, 'arrow name');
-    eq(await page.locator('.list .toggle').getAttribute('aria-expanded'), 'false', 'aria');
+    eq(await page.locator('#upcoming-toggle').getAttribute('aria-label'), S.showUpcoming, 'arrow name');
+    eq(await page.locator('#upcoming-toggle').getAttribute('aria-expanded'), 'false', 'aria');
     await push({ lastSync: Date.parse('2026-12-01T09:58:00+01:00') });
     eq(await page.locator('.list .row').count(), 0, 'still hidden after a refresh');
   });
 
   await check('upcoming list shows 3 rows when opened, and the arrow closes it', async () => {
-    await page.locator('.list .toggle').click();
-    eq(await page.locator('.list .toggle').getAttribute('aria-expanded'), 'true', 'aria');
+    await page.locator('#upcoming-toggle').click();
+    eq(await page.locator('#upcoming-toggle').getAttribute('aria-expanded'), 'true', 'aria');
     const rows = await page.locator('.list .row').allTextContents();
     eq(rows.length, 3, 'rows');
     ok(rows[0].includes('Dentista') && rows[0].includes('09:30'), `first row: ${rows[0]}`);
     ok(rows[1].includes('Riunione cliente'), `second row: ${rows[1]}`);
     const clipped = await page.locator('.grid .c').evaluateAll((cs) => cs.filter((c) => c.scrollHeight > c.clientHeight + 0.5).length);
     eq(clipped, 0, 'days with clipped labels');
-    await page.locator('.list .toggle').click();
+    await page.locator('#upcoming-toggle').click();
     eq(await page.locator('.list .row').count(), 0, 'closed again');
   });
 
@@ -559,9 +569,9 @@ try {
   await check('re-renders on a pushed state', async () => {
     await push({ events: [] });
     eq(await page.locator('.grid .e').count(), 0, 'labels after empty push');
-    await page.locator('.list .toggle').click();
+    await page.locator('#upcoming-toggle').click();
     eq(await page.locator('.list .empty').textContent(), S.noUpcoming, 'empty upcoming');
-    await page.locator('.list .toggle').click();
+    await page.locator('#upcoming-toggle').click();
     const events = await fake(() => window.calendarApi.getState().then((s) => s.events));
     eq(events.length, 0, 'fake state');
   });
@@ -708,7 +718,7 @@ try {
       eq(await p2.locator('#add').getAttribute('aria-label'), S.newEvent, 'add button name');
       if (height >= 290) {
         eq(await p2.locator('.list .row').count(), 0, 'rows before opening');
-        await p2.locator('.list .toggle').click();
+        await p2.locator('#upcoming-toggle').click();
         const rows = await p2.locator('.list .row').allTextContents();
         ok(rows.length >= 4, `only ${rows.length} upcoming rows`);
         ok(rows[0].startsWith(S.today) && rows[0].includes('Dentista'), `first row: ${rows[0]}`);
@@ -722,12 +732,12 @@ try {
       await p2.evaluate(() => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.look({ background: 'clear' }); });
       await p2.screenshot({ path: path.join(OUT, `widget-${at}.png`) });
       if (height >= 290) {
-        await p2.locator('.list .toggle').click();
+        await p2.locator('#upcoming-toggle').click();
         await p2.screenshot({ path: path.join(OUT, `closed-${at}.png`) });
-        await p2.locator('.list .toggle').click();
+        await p2.locator('#upcoming-toggle').click();
       }
       await p2.locator('#next').click();
-      if (height >= 290) await p2.locator('.list .toggle').click(); // closed again
+      if (height >= 290) await p2.locator('#upcoming-toggle').click(); // closed again
       const cut = await p2.locator('#month-title').evaluate((n) => n.scrollWidth > n.clientWidth);
       ok(!cut, `title cut at ${at} with "Oggi" shown`);
       await inside(p2.locator('#add'), 'add button');
@@ -758,7 +768,7 @@ try {
       await p2.waitForSelector('.c');
       await p2.evaluate((t) => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.look({ background: 'clear', theme: t }); }, theme);
       const at = `${width}x${height} ${theme}`;
-      const toggle = p2.locator('.list .toggle');
+      const toggle = p2.locator('#upcoming-toggle');
       const box = async (loc, what) => {
         const b = await loc.boundingBox();
         ok(b && b.x >= 6 && b.y >= 6 && b.x + b.width <= width - 6 && b.y + b.height <= height - 6, `${what} outside at ${at}: ${JSON.stringify(b)}`);
@@ -832,7 +842,7 @@ try {
           return { w: r.width, h: r.height, cls: document.documentElement.className, title: document.querySelector('#month-title').textContent, last: document.querySelector('.grid .c:last-child').getBoundingClientRect().bottom - r.top };
         });
         const before = await look();
-        await p2.locator('.toggle').click();
+        await p2.locator('#upcoming-toggle').click();
         await p2.waitForSelector('#out .row');
         const after = await look();
         // Opened below, the panel ends at the arrow: no empty space before the list.
@@ -847,7 +857,7 @@ try {
         ok({ left: o.x + o.width <= w.x, right: o.x >= w.x + w.width, top: o.y + o.height <= w.y, bottom: o.y >= w.y + w.height }[side], `list over the calendar, ${at}: ${JSON.stringify([o, w])}`);
         ok((await p2.locator('#out .row').count()) >= 6, `few rows, ${at}`);
         if (side === 'bottom') {
-          const arrow = await p2.locator('.toggle').boundingBox();
+          const arrow = await p2.locator('#upcoming-toggle').boundingBox();
           const gap = o.y - arrow.y - arrow.height;
           ok(gap >= 0 && gap <= 14, `${gap}px between the arrow and the list, ${at}`);
         }
@@ -873,7 +883,7 @@ try {
           ok(g.gap >= 0 && g.gap <= 14 && g.arrow >= -0.5 && g.cut <= 0 && g.end >= 5.5, `six weeks, ${at}: ${JSON.stringify(g)}`);
           await p2.locator('#today').click();
         }
-        await p2.locator('.toggle').click();
+        await p2.locator('#upcoming-toggle').click();
         await p2.waitForFunction(() => !('out' in document.documentElement.dataset));
         ok(await p2.locator('#out').isHidden(), `list still there, ${at}`);
         eq([p2.viewportSize(), await look()], [{ width, height }, before], `closed, ${at}`);
@@ -916,7 +926,7 @@ try {
       const task = (text) => p2.locator(`${boxSel} .task`, { hasText: text });
       const calls = (name) => p2.evaluate((x) => window.__fake.callsOf(x), name);
       const pushItems = (t) => p2.evaluate((x) => window.__fake.push({ tasks: { items: x, error: '' } }), t);
-      await p2.locator('.toggle').click();
+      await p2.locator('#upcoming-toggle').click();
       await p2.waitForSelector(`${boxSel} .task`);
       const seen = await p2.evaluate((sel) => {
         const b = document.querySelector(sel);
@@ -948,7 +958,7 @@ try {
       await p2.waitForFunction((e) => document.querySelector('#status').textContent === e, S.needInternet);
       eq(await task('commercialista').getByRole('checkbox').getAttribute('aria-checked'), 'false', 'put back after an error');
 
-      await p2.locator('.task-add').click();
+      await p2.locator('#task-add').click();
       await p2.locator('#t-save').click();
       eq(await p2.locator('.pop .err').textContent(), S.tasks.errTitle, 'empty');
       await p2.locator('#t-title').fill('Prenotare il treno');
@@ -1011,7 +1021,7 @@ try {
       ok(await p2.locator('.steps').isVisible(), 'stays while Google Tasks is off');
       await p2.evaluate(() => window.__fake.push({ tasks: { items: [], error: '' } }));
       ok(!(await p2.locator('.steps').isVisible()), 'closes when it works');
-      await p2.locator('.toggle').click();
+      await p2.locator('#upcoming-toggle').click();
       eq(await p2.locator('.list .empty').textContent(), S.tasks.none, 'nothing to do');
       await p2.evaluate(() => window.__fake.push({ tasks: { items: [], error: 'forbidden' } }));
       await p2.locator('.list .link').click();
@@ -1022,7 +1032,7 @@ try {
 
   const TODO = [...Array(12)].map((_, i) => ({ id: `m${i}`, listId: 'L', title: `Cosa ${i + 1}`, due: i ? '' : '2026-12-01', note: '' }));
   /** A widget of that size on a blue desktop, whose window grows as asked. */
-  const widget = async (width, height, plan, look) => {
+  const widget = async (width, height, plan, look, page = 'index.html', ready = '.c', postit = null) => {
     const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
     const p2 = await ctx2.newPage();
     p2.setDefaultTimeout(4000);
@@ -1034,8 +1044,9 @@ try {
     });
     await p2.clock.setFixedTime(new Date('2026-12-01T10:00:00+01:00'));
     await p2.addInitScript(installFake, S);
-    await p2.goto(`${base}/src/renderer/index.html`);
-    await p2.waitForSelector('.c');
+    await p2.addInitScript((x) => { window.__fake.postit = x; }, postit);
+    await p2.goto(`${base}/src/renderer/${page}`);
+    await p2.waitForSelector(ready, { state: 'attached' });
     const setLook = (l) => p2.evaluate((x) => window.__fake.look({ background: 'clear', theme: 'none', side: 'bottom', ...x }), l);
     const push = (t) => p2.evaluate((x) => window.__fake.push({ tasks: x }), t);
     await p2.evaluate((x) => { document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)'; window.__fake.plan = x; }, plan);
@@ -1047,12 +1058,12 @@ try {
     for (const [width, height, room] of [[260, 380, { side: 'bottom', size: 172 }], [240, 260, { side: 'right', size: 246 }], [460, 600, null], [260, 380, null]]) {
       const at = `${width}x${height} ${room?.side || 'inside'}`;
       const { ctx2, p2, setLook, push } = await widget(width, height, { events: null, tasks: room }, { arrow: 'tasks', tasksSide: room?.side || 'same' });
-      eq(await p2.locator('.toggle').getAttribute('aria-label'), S.showUpcoming, `${at}: to-do list off, appointments as always`);
+      eq(await p2.locator('#upcoming-toggle').getAttribute('aria-label'), S.showUpcoming, `${at}: to-do list off, appointments as always`);
       await push({ items: TODO, error: '' });
-      eq(await p2.locator('.toggle').getAttribute('aria-label'), S.tasks.show, `${at}: arrow name`);
-      eq(await p2.evaluate(() => document.documentElement.dataset.side), room?.side || 'bottom', `${at}: arrow direction`);
+      eq(await p2.locator('#upcoming-toggle').getAttribute('aria-label'), S.tasks.show, `${at}: arrow name`);
+      eq([await p2.locator('#upcoming-toggle').getAttribute('data-side'), await p2.locator('#todo-toggle').isVisible()], [room?.side || 'bottom', false], `${at}: one arrow, to that side`);
       const box = p2.locator(room ? '#todo' : '#upcoming');
-      await p2.locator('.toggle').click();
+      await p2.locator('#upcoming-toggle').click();
       await box.locator('.task').first().waitFor();
       eq([await p2.locator('.row').count(), await p2.getByText(S.noUpcoming).count()], [0, 0], `${at}: no appointments`);
       const n = await box.locator('.task').count();
@@ -1063,7 +1074,7 @@ try {
       await push({ items: [], error: 'forbidden' });
       ok(await box.locator('.link').isVisible(), `${at}: what is missing`);
       await setLook({ arrow: 'all' });
-      await p2.waitForFunction(() => document.querySelector('.toggle').getAttribute('aria-expanded') === 'false');
+      await p2.waitForFunction(() => document.querySelector('#upcoming-toggle').getAttribute('aria-expanded') === 'false');
       eq(await p2.evaluate(() => [innerWidth, innerHeight]), [width, height], `${at}: closed after a new choice`);
       await ctx2.close();
     }
@@ -1077,8 +1088,16 @@ try {
       const note = ['yellow', 'pink', 'blue', 'green', 'orange'][n];
       const { ctx2, p2, setLook, push } = await widget(width, height, { events: events && room(events), tasks: room(tasks) }, { side: events || 'bottom', tasksSide: tasks, note });
       await push({ items: TODO, error: '' });
-      await p2.locator('.toggle').click();
+      eq([await p2.locator('#todo-toggle').getAttribute('data-side'), await p2.locator('#todo-toggle').getAttribute('aria-label')], [tasks, S.tasks.show], `${at}: its own arrow`);
+      const calendar = async () => { const b = await p2.locator('.wid').boundingBox(); return [b.width, (await p2.locator('.grid').boundingBox()).height]; };
+      await p2.locator('#todo-toggle').click();
       await p2.waitForSelector('#todo .task');
+      eq(await p2.locator('.row').count(), 0, `${at}: only the note`);
+      await p2.screenshot({ path: path.join(OUT, `foglietto-solo-${width}-${tasks}.png`) });
+      const alone = await calendar();
+      await p2.locator('#upcoming-toggle').click();
+      await p2.waitForSelector('.row');
+      if (events) eq(await calendar(), alone, `${at}: same calendar with both`);
       const r = await p2.evaluate(() => {
         const box = (s) => { const { left, top, right, bottom } = document.querySelector(s).getBoundingClientRect(); return { left, top, right, bottom }; };
         const last = (s) => [...document.querySelectorAll(s)].pop().getBoundingClientRect().bottom;
@@ -1097,7 +1116,7 @@ try {
       eq([r.wid.left, r.wid.top, Math.round(r.wid.right - r.wid.left)], [6 + (has('left') ? 246 : 0), 6 + (has('top') ? 190 : 0), width - 12], `calendar moved, ${info}`);
       ok(/^#/.test(r.paper), `no colour, ${info}`);
 
-      await p2.locator('.task-add').click();
+      await p2.locator('#task-add').click();
       const pop = await p2.locator('.pop').boundingBox();
       ok(pop.x >= 0 && pop.y >= 0 && pop.x + pop.width <= r.window[0] && pop.y + pop.height <= r.window[1], `form out of the window, ${at}: ${JSON.stringify(pop)}`);
       ok(await p2.locator('#t-save').isVisible(), `save, ${at}`);
@@ -1105,12 +1124,109 @@ try {
       await setLook({ side: events || 'bottom', tasksSide: tasks, note: 'none' });
       ok(await p2.locator('#todo .task').first().isVisible(), `${at}: a new colour does not close it`);
       await p2.screenshot({ path: path.join(OUT, `foglietto-${width}-${events}-${tasks}-senza.png`) });
-      await p2.locator('.toggle').click();
+      await p2.locator('#todo-toggle').click();
+      await p2.waitForFunction((side) => document.querySelector('#todo').hidden && !(document.documentElement.dataset.out || '').includes(side), tasks);
+      ok(await p2.locator('.row').first().isVisible(), `${at}: the events stay`);
+      await p2.locator('#upcoming-toggle').click();
       await p2.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && !document.documentElement.dataset.out, [width, height]);
-      const order = ['left', 'top', 'right', 'bottom'].filter(has);
-      eq(await p2.evaluate(() => window.__fake.opened), [...order, ...order.toReversed().map((x) => `-${x}`)], `${at}: one side at a time`);
+      eq(await p2.evaluate(() => window.__fake.opened), [tasks, events, `-${tasks}`, events && `-${events}`].filter(Boolean), `${at}: only what is needed`);
+      // Closed together, and opened again by the menu.
+      await p2.locator('#upcoming-toggle').click();
+      await p2.evaluate(() => window.__fake.showTasks());
+      await p2.waitForSelector('#todo .task');
+      ok(await p2.locator('.row').first().isVisible(), `${at}: both again`);
+      const box = await p2.locator('#todo').boundingBox();
+      await p2.locator('#todo .pin').click();
+      const [rect] = (await p2.evaluate(() => window.__fake.callsOf('detachTasks')))[0].args;
+      eq([rect.x, rect.y, rect.width, rect.height].map(Math.round), [box.x, box.y, box.width, box.height].map(Math.round), `${at}: detached from where it is`);
+      await setLook({ side: events || 'bottom', tasksSide: 'free' });
+      await p2.waitForFunction(() => document.querySelector('#todo').hidden && document.querySelector('#out').hidden);
+      eq([await p2.locator('#todo-toggle').isVisible(), await p2.locator('#upcoming-toggle').getAttribute('aria-label')], [false, S.showUpcoming], `${at}: free, one arrow for the events`);
       await ctx2.close();
     }));
+  });
+
+  separate('to-do list in a window of its own: all of it, folded, put back', async () => {
+    for (const [width, height, look] of [[250, 300, { note: 'yellow' }], [220, 220, { note: 'none' }], [250, 300, { note: 'pink', theme: 'christmas' }]]) {
+      const at = `${width}x${height} ${JSON.stringify(look)}`;
+      const { ctx2, p2, push } = await widget(width, height, null, { tasksSide: 'free', ...look }, 'index.html?view=todo', '#todo');
+      await push({ items: TODO, error: '' });
+      eq([await p2.locator('.task').count(), await p2.locator('.whead, .grid, .list').filter({ visible: true }).count()], [12, 0], `${at}: all of them, no calendar`);
+      const [box, rows] = [await p2.locator('#todo').boundingBox(), await p2.locator('.rows').evaluate((n) => [n.scrollHeight > n.clientHeight, n.getBoundingClientRect().bottom])];
+      eq([box.x, box.y, box.width, box.height], [6, 6, width - 12, height - 12], `${at}: fills the window`);
+      ok(rows[0] && rows[1] <= box.y + box.height, `${at}: scrolls inside ${rows}`);
+      await p2.screenshot({ path: path.join(OUT, `libero-${width}-${look.note}.png`) });
+      const scrolled = await p2.locator('.rows').evaluate((n) => { n.scrollTop = 60; return n.scrollTop; });
+      ok(scrolled > 0, `${at}: scrolled ${scrolled}`);
+      await p2.locator('.task').nth(5).getByRole('checkbox').click();
+      eq([await p2.locator('.task.done').count(), await p2.locator('.rows').evaluate((n) => n.scrollTop)], [1, scrolled], `${at}: ticked, not scrolled back`);
+      await p2.evaluate((e) => { (window.__fake.results.setTaskDone ||= []).push({ ok: false, error: e }); }, S.needInternet);
+      await p2.locator('.task').nth(6).getByRole('checkbox').click();
+      await p2.waitForSelector('.paper .notice');
+      await p2.locator('#task-add').click();
+      const pop = await p2.locator('.pop').boundingBox();
+      ok(pop.x >= 0 && pop.y >= 0 && pop.x + pop.width <= width && pop.y + pop.height <= height && await p2.locator('#t-save').isVisible(), `${at}: form ${JSON.stringify(pop)}`);
+      await p2.locator('#t-title').fill('Dal foglietto');
+      await p2.locator('#t-title').press('Enter');
+      await p2.waitForSelector('#overlay', { state: 'hidden' });
+      await p2.locator('.fold').click();
+      const fold = (await p2.evaluate(() => window.__fake.callsOf('foldPostit'))).at(-1).args;
+      ok(fold[0] === true && fold[1] >= 36 && fold[1] <= 70, `${at}: folded ${fold}`);
+      eq(await p2.locator('.task, .notice').filter({ visible: true }).count(), 0, `${at}: nothing to read`);
+      await p2.setViewportSize({ width, height: fold[1] });
+      await p2.screenshot({ path: path.join(OUT, `libero-chiuso-${width}-${look.note}.png`) });
+      await p2.locator('.fold').click();
+      eq((await p2.evaluate(() => window.__fake.callsOf('foldPostit'))).at(-1).args[0], false, `${at}: open again`);
+      await p2.setViewportSize({ width, height });
+      ok(await p2.locator('.task').first().isVisible(), `${at}: open`);
+      await p2.locator('.pin').click();
+      eq((await p2.evaluate(() => window.__fake.callsOf('attachTasks'))).length, 1, `${at}: put back`);
+      await ctx2.close();
+    }
+  });
+
+  separate('written sticky note: saved while typing, colour, folded, thrown away only after asking', async () => {
+    const calls = (p2, name) => p2.evaluate((n) => window.__fake.callsOf(n).map((c) => c.args), name);
+    const { ctx2, p2, setLook } = await widget(230, 230, null, {}, 'note.html', '#text', { key: 'k', text: '', synced: false, folded: false, color: 'green' });
+    const text = p2.locator('#text');
+    ok(await text.evaluate((n) => n === document.activeElement), 'ready to write');
+    await p2.keyboard.type('Codice');
+    eq((await calls(p2, 'writeNote')).at(-1), ['Codice'], 'saved');
+    eq((await calls(p2, 'writeNote')).length, 6, 'at every key');
+    await p2.evaluate(() => window.__fake.note({ text: 'Cod', synced: false })); // an echo that comes late
+    eq(await text.inputValue(), 'Codice', 'what is typed is never put back');
+    await p2.evaluate(() => window.__fake.note({ text: 'Codice', synced: false }));
+    eq(await p2.locator('#saved').textContent(), S.notes.local, 'on this PC');
+    await p2.evaluate(() => window.__fake.note({ text: 'Codice cancello:\n4471\n\nChiamare Laura per le chiavi', synced: true })); // from the phone
+    eq([await text.inputValue(), await p2.locator('#saved').textContent()], ['Codice cancello:\n4471\n\nChiamare Laura per le chiavi', S.notes.synced], 'news from the phone');
+    await p2.screenshot({ path: path.join(OUT, 'nota.png') });
+    await p2.locator('#color').click();
+    eq(await p2.locator('#palette button').count(), 6, 'colours');
+    await p2.screenshot({ path: path.join(OUT, 'nota-colori.png') });
+    await p2.getByRole('radio', { name: S.tray.notes.pink }).click();
+    eq([await calls(p2, 'colorNote'), await p2.evaluate(() => document.documentElement.dataset.note), await p2.locator('#palette').isVisible()], [[['pink']], 'pink', false], 'pink');
+    await p2.locator('#remove').click();
+    ok(await p2.locator('#ask').isVisible() && !(await calls(p2, 'removeNote')).length, 'asks');
+    await p2.screenshot({ path: path.join(OUT, 'nota-butta.png') });
+    await p2.locator('#no').click();
+    await p2.locator('#add').click();
+    eq((await calls(p2, 'newNote')).length, 1, 'another one');
+    await p2.locator('#fold').click();
+    const [folded, h] = (await calls(p2, 'foldPostit')).at(-1);
+    ok(folded === true && h >= 36 && h <= 60 && !(await text.isVisible()), `folded ${h}`);
+    await p2.locator('#fold').click();
+    ok(await text.isVisible(), 'open');
+    await setLook({ theme: 'christmas' });
+    await p2.screenshot({ path: path.join(OUT, 'nota-natale.png') });
+    await p2.locator('#remove').click();
+    await p2.locator('#yes').click();
+    eq((await calls(p2, 'removeNote')).length, 1, 'thrown away');
+    eq((await calls(p2, 'setEditing')).slice(0, 2).map(([x]) => x), [true, false], 'an update waits while writing');
+    await p2.keyboard.press('Escape');
+    await p2.setViewportSize({ width: 170, height: 130 });
+    const box = await text.boundingBox();
+    ok(box.height >= 30 && box.y + box.height <= 130, `smallest ${JSON.stringify(box)}`);
+    await ctx2.close();
   });
 
   separate('Christmas theme on the to-do list: decorated, nothing cut, plain again after', async () => {
@@ -1126,7 +1242,8 @@ try {
     await Promise.all(cases.map(async ([width, height, plan, look], n) => {
       const { ctx2, p2, setLook, push } = await widget(width, height, plan || { events: null, tasks: null }, look);
       await push({ items: TODO, error: '' });
-      await p2.locator('.toggle').click();
+      await p2.locator('#upcoming-toggle').click();
+      if (await p2.locator('#todo-toggle').isVisible()) await p2.locator('#todo-toggle').click();
       await p2.waitForSelector('.paper .task');
       const read = () => p2.evaluate(() => {
         const paper = document.querySelector('.paper');
@@ -1181,11 +1298,11 @@ try {
       const bottom = async (sel) => { const b = await p2.locator(sel).boundingBox(); return b.y + b.height; };
       ok(Math.abs((await snowEnd()) - (await bottom('.grid'))) <= 1.5, `closed: snow must end with the calendar (${width} ${background}: ${await snowEnd()} vs ${await bottom('.grid')})`);
       await p2.screenshot({ path: path.join(OUT, `natale-${width}-${background}.png`) });
-      await p2.locator('.list .toggle').click();
+      await p2.locator('#upcoming-toggle').click();
       await p2.waitForTimeout(100);
       ok(Math.abs((await snowEnd()) - (await bottom('.list'))) <= 1.5, `open: snow must reach the end of the list (${width} ${background}: ${await snowEnd()} vs ${await bottom('.list')})`);
       await p2.screenshot({ path: path.join(OUT, `natale-aperto-${width}-${background}.png`) });
-      await p2.locator('.list .toggle').click();
+      await p2.locator('#upcoming-toggle').click();
       await p2.locator('#add').click();
       await p2.locator('.pop').evaluate((n) => Promise.all(n.getAnimations().map((x) => x.finished)));
       ok(await p2.locator('#f-save').isVisible(), 'form usable');
@@ -1209,7 +1326,7 @@ try {
     await p2.waitForSelector('.c');
     const mouse = (type) => p2.evaluate((t) => document.documentElement.dispatchEvent(new MouseEvent(t)), type);
     const rows = () => p2.locator('.list .row').count();
-    await p2.locator('.list .toggle').click();
+    await p2.locator('#upcoming-toggle').click();
     await p2.clock.runFor(30_000);
     eq(await rows(), 3, 'stays open under the mouse');
     await mouse('mouseleave');

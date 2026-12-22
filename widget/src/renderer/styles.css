@@ -266,12 +266,20 @@ button:disabled { cursor: default; opacity: .45; }
 .toggle[aria-expanded=true]::before { transform: translateY(2px) rotate(-135deg); }
 
 /* The arrow points to where the list opens, and back. */
-[data-side=top] .toggle::before { transform: translateY(2px) rotate(-135deg); }
-[data-side=top] .toggle[aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
-[data-side=right] .toggle { justify-items: end; padding-right: 6px; }
-[data-side=left] .toggle { justify-items: start; padding-left: 6px; }
-[data-side=right] .toggle::before, [data-side=left] .toggle[aria-expanded=true]::before { transform: rotate(-45deg); }
-[data-side=left] .toggle::before, [data-side=right] .toggle[aria-expanded=true]::before { transform: rotate(135deg); }
+.toggle[data-side=top]::before { transform: translateY(2px) rotate(-135deg); }
+.toggle[data-side=top][aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
+.toggle[data-side=right] { justify-items: end; padding-right: 6px; }
+.toggle[data-side=left] { justify-items: start; padding-left: 6px; }
+.toggle[data-side=right]::before, .toggle[data-side=left][aria-expanded=true]::before { transform: rotate(-45deg); }
+.toggle[data-side=left]::before, .toggle[data-side=right][aria-expanded=true]::before { transform: rotate(135deg); }
+
+/* The to-do list has its own arrow when it opens on its own: a slip of its note, on that side. */
+.arrows { display: flex; gap: 6px; }
+.todo-toggle { flex: none; width: 34px; justify-items: center; padding: 0; background: var(--paper, var(--chip)); color: var(--ink); }
+.todo-toggle[data-side] { justify-items: center; padding: 0; }
+.todo-toggle[data-side=left] { order: -1; }
+:root:not([data-note=none]) .todo-toggle, :root:not([data-note=none]) .todo-toggle:hover { background: var(--paper); color: #26241c; }
+.todo-toggle:hover { filter: brightness(.94); }
 .toggle:hover { color: var(--ink); background: var(--chip); }
 
 :is(.list, .out) .empty { color: var(--mute); font-size: 13px; line-height: 18px; }
@@ -306,10 +314,15 @@ button:disabled { cursor: default; opacity: .45; }
 /* to-do list */
 .paper { display: grid; gap: 4px; position: relative; }
 :is(.row, .empty) + .paper { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
-.tasks-head { display: flex; align-items: center; justify-content: space-between; }
-.tasks-title { font-size: 12px; line-height: 18px; font-weight: 800; }
-.tasks-title:hover { text-decoration: underline; }
-.task-add { width: 22px; height: 20px; border-radius: 5px; background: var(--chip); font-size: 15px; line-height: 1; font-weight: 700; }
+.tasks-head { display: flex; align-items: center; gap: 4px; }
+.tasks-title { flex: 1; font-size: 12px; line-height: 18px; font-weight: 800; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.tasks-title:hover { text-decoration: underline; }
+.tool { flex: none; display: grid; place-items: center; width: 22px; height: 20px; border-radius: 5px; background: var(--chip); font-size: 15px; line-height: 1; font-weight: 700; }
+.tool:not(:disabled):hover { filter: brightness(.9); }
+.tool.icon::before { content: ""; width: 14px; height: 14px; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+.pin { --icon: url("pin.svg"); }
+.pin.off::before { transform: rotate(45deg); }
+.trash { --icon: url("trash.svg"); }
 .task { display: flex; align-items: center; gap: 8px; position: relative; }
 
 .task .tick {
@@ -386,6 +399,40 @@ button:disabled { cursor: default; opacity: .45; }
 :root:not([data-note=none]) #todo::before { display: none; }
 :root:not([data-note=none]) #todo .paper { margin: 0; padding: 9px 12px 13px; }
 
+/* --- a sticky note in a window of its own: the to-do list (index.html?view=todo)
+   or a written one (note.html). It is moved from its first line. --- */
+[data-view=todo] .wid { inset: 0; padding: 0; background: none; box-shadow: none; pointer-events: none; }
+[data-view=todo] .wid::before, [data-view=todo] .wid::after { display: none; }
+[data-view=todo] :is(.whead, .dnames, .grid, .list, .status) { display: none; }
+[data-view=todo] .overlay { pointer-events: auto; }
+
+.out[data-at=free] { inset: 6px; max-height: none; align-content: stretch; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.out[data-at=free] .paper { grid-template-rows: auto; align-content: start; }
+[data-view=todo] .out .paper { grid-template-rows: auto minmax(0, 1fr); }
+[data-view=note] .out .paper { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.out[data-at=free] .tasks-head { -webkit-app-region: drag; user-select: none; }
+.out[data-at=free] .tasks-head button { -webkit-app-region: no-drag; }
+.fold { flex: none; width: 20px; height: 20px; }
+.rows { display: grid; gap: 4px; align-content: start; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
+.paper .notice { color: var(--err); font-size: 12px; line-height: 16px; font-weight: 600; }
+
+[data-folded=true] .out[data-at=free] { bottom: auto; grid-template-rows: auto; }
+[data-folded=true] .out .paper { grid-template-rows: auto; }
+[data-folded=true] .out .paper > :not(.tasks-head) { display: none; }
+:root[data-folded=true]:not([data-note=none]) #todo .paper { padding-bottom: 9px; }
+
+[data-view=note] #text { grid-row: 3; width: 100%; height: 100%; padding: 2px 0; border: 0; outline: 0; resize: none; background: none; font-size: 14px; line-height: 20px; }
+[data-view=note] #text::placeholder { color: var(--mute); }
+.saved { grid-row: 4; min-height: 14px; font-size: 10.5px; line-height: 14px; color: var(--mute); }
+.palette, .ask { grid-row: 2; }
+.palette { display: flex; gap: 6px; padding: 4px 0; }
+.palette button { width: 20px; height: 20px; border: 1.5px solid rgba(0, 0, 0, .35); border-radius: 50%; background: var(--paper); }
+.palette button[aria-checked=true] { border: 3px solid #26241c; }
+.dot::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: conic-gradient(#f4b400, #ef6c4d, #b565d9, #4a9df0, #46b06a, #f4b400); }
+.ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 4px 0; font-size: 13px; line-height: 17px; font-weight: 600; }
+.ask span { flex: 1 1 100%; }
+.ask .btn { padding: 4px 10px; font-size: 13px; }
+
 /* --- the list outside the calendar, in the room the window gets for it. The
    calendar keeps its size and its place on the screen. --- */
 .out {
@@ -405,13 +452,12 @@ button:disabled { cursor: default; opacity: .45; }
 .out .row { column-gap: 8px; position: relative; }
 .out .row .d { min-width: 44px; }
 
-/* On the side where the window grows, the calendar holds on to the opposite
-   edge. With two opposite sides, left and top grow first: see syncList. */
-[data-out~=left] .wid, .small[data-out~=left] .overlay { left: auto; width: var(--cal-w); }
-[data-out~=right] .wid, .small[data-out~=right] .overlay { right: auto; left: calc(6px + var(--left)); width: var(--cal-w); }
-[data-out~=top] .wid, .small[data-out~=top] .overlay { top: auto; height: var(--cal-h); }
-[data-out~=bottom] .wid { bottom: auto; top: calc(6px + var(--top)); height: calc(var(--cal-h) - var(--blank)); }
-.small[data-out~=bottom] .overlay { top: calc(6px + var(--top)); height: auto; }
+/* While the window grows on one side, the calendar holds on to the opposite edge: see measure. */
+[data-out][data-hold-x=left] .wid, .small[data-out][data-hold-x=left] .overlay { right: auto; left: calc(6px + var(--left)); width: var(--cal-w); }
+[data-out][data-hold-x=right] .wid, .small[data-out][data-hold-x=right] .overlay { left: auto; right: calc(6px + var(--right)); width: var(--cal-w); }
+[data-out][data-hold-y=top] .wid { bottom: auto; top: calc(6px + var(--top)); height: calc(var(--cal-h) - var(--blank)); }
+[data-out][data-hold-y=bottom] .wid { top: auto; bottom: calc(6px + var(--bottom) + var(--blank)); height: calc(var(--cal-h) - var(--blank)); }
+.small[data-out] .overlay { top: calc(6px + var(--top)); }
 .wid:has(.overlay:not([hidden])) { z-index: 1; } /* a card comes before the lists */
 
 .out:is([data-at=left], [data-at=right]) { top: calc(6px + var(--top)); max-height: calc(100% - 12px - var(--top)); }
@@ -701,6 +747,8 @@ button:disabled { cursor: default; opacity: .45; }
   /* With a message, the arrow sits at the end of its line. */
   .status:not(.plain) { padding-right: 32px; }
   .body:has(> .status:not(.plain)) > .list:not(.open) { order: 1; align-self: flex-end; width: 28px; margin-top: -16px; }
+  .body:has(.todo-toggle:not([hidden])) > .status:not(.plain) { padding-right: 72px; }
+  .body:has(> .status:not(.plain)) > .list:not(.open):has(.todo-toggle:not([hidden])) { width: 68px; }
 }
 
 /* --- Christmas theme (menu: Tema > Natale): still pictures, nothing moves,

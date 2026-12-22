@@ -8,6 +8,7 @@ import {
 import { CalendarClient, ForbiddenError } from './gcal.js';
 import { SyncEngine } from './sync.js';
 import { TasksClient, TaskSync } from './tasks.js';
+import { NoteBook, MAX_TEXT } from './notes.js';
 import { gridRange } from '../shared/month.js';
 import { localDay } from '../shared/events.js';
 import { isColorId } from '../shared/colors.js';
@@ -53,12 +54,13 @@ const isMonth = (year, month0) => Number.isInteger(year) && year >= 1970 && year
  * @param {() => number} [deps.now]
  * @param {(url: string) => Promise<void>} deps.openExternal
  * @param {typeof setInterval} [deps.setTimer]
+ * @param {typeof setTimeout} [deps.later]
  * @param {typeof clearInterval} [deps.clearTimer]
  * @param {typeof realWaitForCode} [deps.waitForCode] injectable for tests
  */
 export function createController({
   store, fetch, timeZone, now = Date.now, openExternal,
-  setTimer = setInterval, clearTimer = clearInterval, waitForCode = realWaitForCode,
+  setTimer = setInterval, clearTimer = clearInterval, later = setTimeout, cancel = clearTimeout, waitForCode = realWaitForCode,
 }) {
   const timedFetch = withTimeout(fetch);
   const readClient = () => {
@@ -82,11 +84,22 @@ export function createController({
   const listeners = new Set();
   const getState = () => ({ ...engine.state, tasks: tasks.state });
   const push = () => { for (const cb of [...listeners]) { try { cb(getState()); } catch { /* must not break syncing */ } } };
+  const tasksClient = new TasksClient({ fetch: timedFetch, tokens });
+  const noteListeners = new Set();
+  const notes = new NoteBook({
+    client: tasksClient,
+    store,
+    online: () => engine.state.status === 'ok' && tasks.on && !tasks.state.error,
+    onChange: () => { for (const cb of [...noteListeners]) { try { cb(notes.list); } catch { /* must not break syncing */ } } },
+    later,
+    cancel,
+  });
   const tasks = new TaskSync({
-    client: new TasksClient({ fetch: timedFetch, tokens }),
+    client: tasksClient,
     store,
     online: () => engine.state.status === 'ok',
     onChange: push,
+    onRead: () => { notes.sync(); },
     setTimer,
     clearTimer,
   });
@@ -164,6 +177,7 @@ export function createController({
     stop() {
       engine.stop();
       tasks.stop();
+      notes.stop();
       pendingSignIn?.close();
       pendingSignIn = null;
     },
@@ -204,6 +218,7 @@ export function createController({
       }
       engine.clear();
       tasks.clear();
+      notes.clear();
       engine.setStatus('signin');
       return { ok: true };
     },
@@ -215,6 +230,7 @@ export function createController({
       pendingSignIn = null;
       engine.clear();
       tasks.clear();
+      notes.clear();
       engine.setStatus(readClient() ? 'signin' : 'setup');
       try { store.clearSecret('tokens'); } catch { /* the engine is signed out anyway */ }
       return { ok: true };
@@ -287,5 +303,19 @@ export function createController({
       if (!isTask(task)) return BAD_INPUT;
       return guarded(() => tasks.remove(task));
     },
+
+    // --- sticky notes ---
+
+    getNotes() { return notes.list; },
+    onNotes(cb) {
+      noteListeners.add(cb);
+      return () => noteListeners.delete(cb);
+    },
+    /** @returns {string} its key */
+    newNote() { return notes.create(); },
+    writeNote(key, text) {
+      if (typeof text === 'string' && text.length <= MAX_TEXT) notes.write(key, text);
+    },
+    removeNote(key) { notes.remove(key); },
   };
 }

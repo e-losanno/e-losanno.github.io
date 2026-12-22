@@ -3,8 +3,8 @@ export const BACKGROUNDS = Object.freeze(['clear', 'light', 'solid']);
 export const THEMES = Object.freeze(['none', 'christmas']);
 /** Side of the calendar where the coming events open. */
 export const SIDES = Object.freeze(['bottom', 'top', 'right', 'left']);
-/** The to-do list opens with the events or, like a sticky note, on a side of its own. */
-export const TASKS_SIDES = Object.freeze(['same', ...SIDES]);
+/** The to-do list opens with the events, on a side of its own, or it is a sticky note free on the desktop. */
+export const TASKS_SIDES = Object.freeze(['same', ...SIDES, 'free']);
 /** Colour of the sticky note with the to-do list; 'none': no note. The colours are in styles.css. */
 export const NOTES = Object.freeze(['yellow', 'orange', 'pink', 'purple', 'blue', 'green', 'none']);
 /** What the arrow opens, once the to-do list is on. */
@@ -27,4 +27,17 @@ export function toLook(settings) {
     note: NOTES.includes(note) ? note : 'yellow',
     arrow: ARROWS.includes(arrow) ? arrow : 'all',
   };
+}
+
+/**
+ * The arrows under the days: one for both lists when they open together, or one each.
+ * @param {boolean} tasks whether the to-do list is on
+ * @returns {{opens: ('events'|'tasks')[], side: string}[]}
+ */
+export function arrowsFor({ side, tasksSide, arrow }, tasks) {
+  if (!tasks || tasksSide === 'free') return [{ opens: ['events'], side }];
+  const own = tasksSide === 'same' ? side : tasksSide;
+  if (arrow === 'tasks') return [{ opens: ['tasks'], side: own }];
+  if (own === side) return [{ opens: ['events', 'tasks'], side }];
+  return [{ opens: ['events'], side }, { opens: ['tasks'], side: own }];
 }

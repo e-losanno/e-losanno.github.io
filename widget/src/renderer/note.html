@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="it" data-view="note">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calendario</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="note.js"></script>
+</head>
+<body>
+  <section class="out" id="todo" data-at="free">
+    <div class="paper">
+      <header class="tasks-head">
+        <button type="button" class="toggle fold" id="fold" data-side="bottom" aria-expanded="true"></button>
+        <span class="tasks-title" id="title"></span>
+        <button type="button" class="tool dot" id="color" aria-expanded="false"></button>
+        <button type="button" class="tool icon trash" id="remove"></button>
+        <button type="button" class="tool" id="add">+</button>
+      </header>
+      <div class="palette" id="palette" role="radiogroup" hidden></div>
+      <div class="ask" id="ask" role="alert" hidden><span id="question"></span><button type="button" class="btn" id="no"></button><button type="button" class="btn danger-fill" id="yes"></button></div>
+      <textarea id="text" spellcheck="true"></textarea>
+      <div class="saved" id="saved" aria-live="polite"></div>
+    </div>
+  </section>
+</body>
+</html>

@@ -26,6 +26,8 @@ function memStore(secrets = {}) {
     clearSecret: vi.fn((n) => { delete data.secrets[n]; }),
     getSettings: vi.fn(() => ({ ...data.settings })),
     setSettings: vi.fn((p) => { data.settings = { ...data.settings, ...p }; }),
+    getNotes: () => [],
+    setNotes: () => {},
     getCache: vi.fn(() => data.cache),
     setCache: vi.fn((c) => { data.cache = c; }),
   };

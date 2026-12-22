@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook, isLow, isSmall } from '../src/shared/look.js';
+import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook, arrowsFor, isLow, isSmall } from '../src/shared/look.js';
 import { COLOR_CHOICES, EVENT_COLORS, isColorId } from '../src/shared/colors.js';
 import S from '../src/shared/strings.js';
 
@@ -28,4 +28,15 @@ test('colour ids are Google\'s 1 to 11, or none', () => {
 test('layouts by size', () => {
   expect([240, 379, 380].map((width) => isSmall({ width }))).toEqual([true, true, false]);
   expect([[240, 260], [260, 289], [260, 290], [380, 419], [460, 420]].map(([width, height]) => isLow({ width, height }))).toEqual([true, true, false, true, false]);
+});
+
+test('one arrow for lists that open together, one each otherwise', () => {
+  const arrows = (o, tasks = true) => arrowsFor(toLook(o), tasks).map((a) => `${a.opens.join('+')}:${a.side}`);
+  expect(arrows({ side: 'left', tasksSide: 'right' }, false)).toEqual(['events:left']);
+  expect(arrows({ side: 'left' })).toEqual(['events+tasks:left']);
+  expect(arrows({ side: 'left', tasksSide: 'left' })).toEqual(['events+tasks:left']);
+  expect(arrows({ side: 'left', tasksSide: 'right' })).toEqual(['events:left', 'tasks:right']);
+  expect(arrows({ side: 'left', tasksSide: 'right', arrow: 'tasks' })).toEqual(['tasks:right']);
+  expect(arrows({ side: 'left', arrow: 'tasks' })).toEqual(['tasks:left']);
+  expect(arrows({ side: 'left', tasksSide: 'free', arrow: 'tasks' })).toEqual(['events:left']);
 });

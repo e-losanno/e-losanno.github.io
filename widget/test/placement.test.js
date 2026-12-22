@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, withRoom } from '../src/main/placement.js';
+import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, withRoom, withinReach, placeBeside } from '../src/main/placement.js';
 import S from '../src/shared/strings.js';
 
 const area = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -85,4 +85,18 @@ describe('room for the list', () => {
       expect(open.width * open.height).toBeGreaterThan(small.width * small.height);
     }
   });
+});
+
+test('sticky notes: found again only where they can be reached, new ones beside the calendar', () => {
+  const screens = [area, { x: 1920, y: 0, width: 1280, height: 700 }];
+  const size = { width: 230, height: 230 };
+  expect(withinReach({ x: 2000, y: 100, ...size }, screens)).toBe(true);
+  for (const at of [{ x: 4000, y: 100 }, { x: 100, y: 1035 }, { x: 100, y: -400 }, { x: -215, y: 100 }]) expect(withinReach({ ...at, ...size }, screens)).toBe(false);
+  const calendar = { x: 800, y: 300, width: 260, height: 380 };
+  const taken = [];
+  for (let i = 0; i < 15; i++) taken.push(placeBeside(calendar, size, area, taken));
+  expect(taken[0]).toEqual({ x: 1060, y: 300, ...size });
+  expect(new Set(taken.slice(0, 12).map((t) => `${t.x},${t.y}`)).size).toBe(12);
+  for (const t of taken) expect(t.x >= 0 && t.x + t.width <= 1920 && t.y >= 0 && t.y + t.height <= 1040).toBe(true);
+  expect(placeBeside({ ...calendar, x: 1650 }, size, area).x).toBe(1420); // on its left at the edge of the screen
 });

@@ -17,9 +17,21 @@ const toBody = ({ title, due, note }) => ({
   due: due ? `${due}T00:00:00.000Z` : null, // null clears it
 });
 
+/** A sticky note is a task: the first line is its title, the rest its notes. */
+const TITLE_MAX = 1000;
+function noteToBody(text) {
+  const line = text.split('\n', 1)[0];
+  if (line.length <= TITLE_MAX) return { title: line, notes: text.slice(line.length + 1) };
+  const cut = line.lastIndexOf(' ', TITLE_MAX) > 0 ? line.lastIndexOf(' ', TITLE_MAX) : TITLE_MAX;
+  return { title: text.slice(0, cut), notes: text.slice(cut).trimStart() };
+}
+const bodyToNote = ({ title, notes }) => (notes ? `${title || ''}\n${notes}` : title || '');
+
 export class TasksClient extends GoogleApi {
   constructor({ fetch, tokens }) {
     super({ fetch, tokens, base: BASE });
+    /** @type {string[]|null} the lists with the sticky notes, as last read; null: not known */
+    this.noteLists = null;
   }
 
   async #pages(path, query, max) {
@@ -34,9 +46,11 @@ export class TasksClient extends GoogleApi {
     return items;
   }
 
-  /** What is still to do, in every list. @returns {Promise<Task[]>} by date first, then as ordered in Google Tasks */
+  /** What is still to do, in every list but that of the sticky notes. @returns {Promise<Task[]>} by date first, then as ordered in Google Tasks */
   async listTasks() {
-    const lists = await this.#pages('/users/@me/lists', { maxResults: '100' }, PAGES);
+    const all = await this.#pages('/users/@me/lists', { maxResults: '100' }, PAGES);
+    this.noteLists = all.filter((l) => l.title === S.notes.list).map((l) => l.id);
+    const lists = all.filter((l) => l.title !== S.notes.list);
     const perList = await Promise.all(lists.map(async ({ id: listId }) => {
       const items = await this.#pages(`/lists/${enc(listId)}/tasks`, { maxResults: '100', showCompleted: 'false' }, PAGES);
       const position = new Map(items.map((t) => [t.id, t.position || '']));
@@ -62,6 +76,29 @@ export class TasksClient extends GoogleApi {
   async deleteTask({ listId, id }) {
     await this.request('DELETE', `/lists/${enc(listId)}/tasks/${enc(id)}`, { okStatuses: [404, 410] });
   }
+
+  // --- sticky notes ---
+
+  /** @returns {Promise<{id: string, listId: string, text: string}[]>} */
+  async listNotes() {
+    const perList = await Promise.all(this.noteLists.map(async (listId) => {
+      const items = await this.#pages(`/lists/${enc(listId)}/tasks`, { maxResults: '100', showCompleted: 'false' }, PAGES);
+      return items.filter((t) => t?.id && t.status !== 'completed' && !t.deleted).map((t) => ({ id: t.id, listId, text: bodyToNote(t) }));
+    }));
+    return perList.flat();
+  }
+
+  /** @returns {Promise<{id: string, listId: string}>} */
+  async insertNote(text) {
+    if (!this.noteLists.length) this.noteLists = [(await this.request('POST', '/users/@me/lists', { body: { title: S.notes.list } })).id];
+    const [listId] = this.noteLists;
+    const { id } = await this.request('POST', `/lists/${enc(listId)}/tasks`, { body: noteToBody(text) });
+    return { id, listId };
+  }
+
+  async writeNote(note, text) {
+    await this.patchTask(note, noteToBody(text));
+  }
 }
 
 export class TaskSync {
@@ -75,9 +112,10 @@ export class TaskSync {
    * @param {object} deps
    * @param {() => boolean} deps.online whether the calendar is signed in and reaching Google
    * @param {() => void} deps.onChange
+   * @param {() => void} [deps.onRead] after every round
    */
-  constructor({ client, store, online, onChange, setTimer = setInterval, clearTimer = clearInterval, intervalMs = 60_000 }) {
-    Object.assign(this, { client, store, online, onChange, setTimer, clearTimer, intervalMs });
+  constructor({ client, store, online, onChange, onRead, setTimer = setInterval, clearTimer = clearInterval, intervalMs = 60_000 }) {
+    Object.assign(this, { client, store, online, onChange, onRead, setTimer, clearTimer, intervalMs });
     /** @type {{items: Task[], error: ''|'forbidden'}|null} null when the list is off */
     this.state = null;
   }
@@ -129,6 +167,7 @@ export class TaskSync {
       const items = await this.client.listTasks();
       if (epoch !== this.#epoch || !this.on) return;
       this.#set({ items, error: '' });
+      this.onRead?.();
       try { this.store.setTasks(items); } catch { /* disk issue: keep running */ }
     } catch (e) {
       // Google Tasks off in the project, or not allowed at sign-in. Anything
