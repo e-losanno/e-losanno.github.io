@@ -12,7 +12,7 @@ import { createController } from './app-controller.js';
 import { createUpdater } from './updater.js';
 import { createReminders, REMINDER_MODES, toReminderMode } from './reminders.js';
 import { createInvites } from './invites.js';
-import { SIZES, MIN_SIZE, resizeAnchored, planRooms, withRoom, placeBeside, lineUp, longestRoom, noteSizeAfter } from './placement.js';
+import { SIZES, MIN_SIZE, withoutEmptyEnd, resizeAnchored, planRooms, withRoom, placeBeside, lineUp, longestRoom, noteSizeAfter } from './placement.js';
 import { PostitWindows } from './postits.js';
 import { Placed } from './placed.js';
 import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook } from '../shared/look.js';
@@ -154,7 +154,11 @@ function run() {
   }
 
   function createWindow() {
-    const bounds = savedBounds();
+    let bounds = savedBounds();
+    if (!store.getSettings().noEmptyEnd) { // once: later the height is the one the user wants
+      bounds = withoutEmptyEnd(bounds);
+      try { store.setSettings({ noEmptyEnd: true, bounds }); } catch { /* retried next start */ }
+    }
     win = widgetWindow({ ...bounds, minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height });
     placed = new Placed(win, bounds);
 
@@ -289,7 +293,7 @@ function run() {
   function sizeNote(wanted) {
     const room = noteRoom();
     if (!room) return null;
-    store.setSettings({ noteSize: wanted ? noteSizeAfter(store.getSettings().noteSize, calendarBounds(), room.side, wanted) : null });
+    store.setSettings({ noteSize: wanted ? noteSizeAfter(store.getSettings().noteSize, room.side, wanted) : null });
     const { tasks } = planList();
     if (tasks?.side !== room.side) return room;
     changeRoom(tasks);

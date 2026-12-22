@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook, feastOn, arrowsFor, isLow, isSmall } from '../src/shared/look.js';
+import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook, feastOn, arrowsFor, isLow, listCoversDays, isSmall } from '../src/shared/look.js';
 import { COLOR_CHOICES, EVENT_COLORS, isColorId } from '../src/shared/colors.js';
 import S from '../src/shared/strings.js';
 
@@ -35,6 +35,7 @@ test('colour ids are Google\'s 1 to 11, or none', () => {
 test('layouts by size', () => {
   expect([240, 379, 380].map((width) => isSmall({ width }))).toEqual([true, true, false]);
   expect([[240, 260], [260, 289], [260, 290], [380, 419], [460, 420]].map(([width, height]) => isLow({ width, height }))).toEqual([true, true, false, true, false]);
+  expect([[240, 369], [260, 370], [380, 419], [460, 420]].map(([width, height]) => listCoversDays({ width, height }))).toEqual([true, false, true, false]);
 });
 
 test('one arrow for lists that open together, one each otherwise', () => {

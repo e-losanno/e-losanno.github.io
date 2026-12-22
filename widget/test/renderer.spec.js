@@ -786,6 +786,26 @@ try {
     }
   });
 
+  separate('small calendar: the days take all the height, whatever it is', async () => {
+    for (const [width, height, look] of [[240, 260, {}], [240, 300, { theme: 'christmas' }], [240, 368, { theme: 'christmas', side: 'left' }], [260, 300, { theme: 'rings', side: 'top' }], [370, 700, {}]]) {
+      const { ctx2, p2 } = await widget(width, height, null, { ...look, background: 'solid' });
+      const at = `${width}x${height} ${JSON.stringify(look)}`;
+      for (const month of ['five weeks', 'six weeks']) {
+        const r = await p2.evaluate(() => {
+          const box = (s) => document.querySelector(s).getBoundingClientRect();
+          const cells = [...document.querySelectorAll('.grid .c')].map((n) => n.getBoundingClientRect().height);
+          return { end: box('.wid').bottom, last: Math.max(...['.grid', '#below', '#status'].map((s) => box(s).bottom)), day: box('.grid .c:last-child').bottom, below: Math.min(...['#below', '#status'].map((s) => box(s)).filter((b) => b.height).map((b) => b.top)), min: Math.min(...cells), max: Math.max(...cells) };
+        });
+        ok(r.end - r.last >= 4 && r.end - r.last <= 14, `${r.end - r.last}px empty at the end, ${at}, ${month}`);
+        ok(r.below - r.day >= -0.5 && r.below - r.day <= 10, `${r.below - r.day}px under the days, ${at}, ${month}`);
+        ok(r.min >= 24.5 && r.max - r.min < 1.5, `days not alike: ${r.min}-${r.max}, ${at}, ${month}`);
+        await p2.screenshot({ path: path.join(OUT, `piccolo-${width}x${height}-${month.slice(0, 3)}.png`) });
+        if (month === 'five weeks') for (let i = 0; i < 5; i++) await p2.locator('#next').click();
+      }
+      await ctx2.close();
+    }
+  });
+
   separate('lowest windows: only the arrow below the days; the open list takes their place', async () => {
     for (const [width, height, theme] of [[240, 260, 'none'], [240, 260, 'christmas'], [460, 380, 'none']]) {
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
@@ -875,8 +895,7 @@ try {
         await p2.locator('#upcoming-toggle').click();
         await p2.waitForSelector('#out .row');
         const after = await look();
-        // Opened below, the panel ends at the arrow: no empty space before the list.
-        eq(side === 'bottom' ? { ...after, h: 0 } : after, side === 'bottom' ? { ...before, h: 0 } : before, `calendar with the list open, ${at}`);
+        eq(after, before, `calendar with the list open, ${at}`);
         const text = await p2.evaluate(() => [...document.querySelectorAll('#out .row .tx')].map((n) => Math.round(n.getBoundingClientRect().x)));
         eq(new Set(text).size, 1, `rows not aligned, ${at}: ${text}`);
         ok(await p2.locator('.grid').isVisible(), `days hidden, ${at}`);
@@ -929,7 +948,7 @@ try {
       { id: 'c', listId: 'L', title: 'Comprare i regali di Natale per tutta la famiglia', due: '2026-12-20', note: '' },
       ...[...Array(9)].map((_, i) => ({ id: `m${i}`, listId: 'L', title: `Altra cosa ${i + 1}`, due: '', note: '' })),
     ];
-    const cases = [[260, 380, { side: 'bottom', size: 172 }], [240, 260, { side: 'right', size: 246 }], [460, 600, { side: 'bottom', size: 290 }], [380, 480, null], [260, 380, null]];
+    const cases = [[260, 380, { side: 'bottom', size: 290 }], [240, 260, { side: 'right', size: 246 }], [460, 600, { side: 'bottom', size: 290 }], [380, 480, null], [260, 380, null]];
     await Promise.all(cases.map(async ([width, height, room], n) => {
       const at = `${width}x${height} ${room?.side || 'inside'}`;
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
@@ -1085,7 +1104,7 @@ try {
   };
 
   separate('the arrow opens only the to-do list, if chosen', async () => {
-    for (const [width, height, room] of [[260, 380, { side: 'bottom', size: 172 }], [240, 260, { side: 'right', size: 246 }], [460, 600, null], [260, 380, null]]) {
+    for (const [width, height, room] of [[260, 380, { side: 'bottom', size: 290 }], [240, 260, { side: 'right', size: 246 }], [460, 600, null], [260, 380, null]]) {
       const at = `${width}x${height} ${room?.side || 'inside'}`;
       const { ctx2, p2, setLook, push } = await widget(width, height, { events: null, tasks: room }, { arrow: 'tasks', tasksSide: room?.side || 'same' });
       eq(await p2.locator('#upcoming-toggle').getAttribute('aria-label'), S.showUpcoming, `${at}: to-do list off, appointments as always`);
@@ -1185,7 +1204,7 @@ try {
   });
 
   separate('the note beside the calendar: as large as it is dragged, and back', async () => {
-    const sides = [['left', 260, 380, 246, 330], ['right', 460, 600, 246, 500], ['top', 380, 480, 290, 420], ['bottom', 260, 380, 172, 420]];
+    const sides = [['left', 260, 380, 246, 330], ['right', 460, 600, 246, 500], ['top', 380, 480, 290, 420], ['bottom', 260, 380, 290, 420]];
     await Promise.all(sides.flatMap((c) => ['none', 'christmas'].map((theme) => [...c, theme])).map(async ([side, width, height, size, longest, theme]) => {
       const beside = side === 'left' || side === 'right';
       const at = `${side} ${width}x${height} ${theme}`;
@@ -1247,7 +1266,8 @@ try {
       ok(Math.abs(far.view[along] - closed.view[along] - longest) <= 1, `past the end of the screen, ${at}: ${JSON.stringify(far)}`);
 
       await p2.locator('#todo > .grip.side').dblclick();
-      await p2.waitForTimeout(300);
+      await p2.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [before.view.width, before.view.height]).catch(() => {}); // said below
+      await p2.waitForTimeout(80);
       const usual = await see();
       ok(['width', 'height'].every((k) => Math.abs(usual.note[k] - before.note[k]) < 1) && usual.n === before.n, `not the usual size, ${at}: ${JSON.stringify([before, usual])}`);
       eq((await p2.evaluate(() => window.__fake.callsOf('sizeNote'))).at(-1).args, [null], `back, ${at}`);

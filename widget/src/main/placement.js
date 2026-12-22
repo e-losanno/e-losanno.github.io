@@ -5,10 +5,13 @@ import { isLow, isSmall } from '../shared/look.js';
 export const MIN_SIZE = Object.freeze({ width: 240, height: 260 });
 
 export const SIZES = Object.freeze({
-  small: Object.freeze({ width: 260, height: 380 }),
+  small: Object.freeze({ width: 260, height: 300 }),
   medium: Object.freeze({ width: 380, height: 480 }),
   large: Object.freeze({ width: 460, height: 600 }),
 });
+
+/** Up to 0.12.1 a small calendar was drawn at the top of its window, with nothing below: that part goes away. */
+export const withoutEmptyEnd = (b) => (isSmall(b) ? { ...b, height: Math.min(b.height, SIZES.small.height) } : b);
 
 /** New start on one axis: keeps the edge nearest to the screen's, inside the work area. */
 function place(start, length, newLength, areaStart, areaLength) {
@@ -30,14 +33,11 @@ export function resizeAnchored(bounds, size, area) {
 const WIDE = 246; // beside the calendar
 const HIGH = 190; // above or below it
 const HIGH_WITH_TASKS = 290;
-const DAYS_END = 262; // in the small layout nothing is drawn below this
 /** How small and how large the user can make the note with the to-do list. */
 const NOTE_LIMITS = Object.freeze({ wide: [180, 900], high: [44, 1200], tall: [90, 1600] });
 const OPPOSITE = Object.freeze({ left: 'right', right: 'left', top: 'bottom', bottom: 'top' });
 
 const beside = (side) => side === 'left' || side === 'right';
-/** Below the small layout, the empty end of the window is room too. */
-const emptyBelow = (bounds, side) => (side === 'bottom' && isSmall(bounds) ? Math.max(0, bounds.height - DAYS_END) : 0);
 
 function freeAround(bounds, area) {
   return {
@@ -56,8 +56,8 @@ function toNoteSize(saved) {
 }
 
 /** What to save when the note gets this size on that side. @param {{size?: number, tall?: number}} wanted what changes */
-export function noteSizeAfter(saved, bounds, side, { size, tall }) {
-  const changed = beside(side) ? { wide: size, tall } : { high: size + emptyBelow(bounds, side) };
+export function noteSizeAfter(saved, side, { size, tall }) {
+  const changed = beside(side) ? { wide: size, tall } : { high: size };
   return { ...toNoteSize(saved), ...toNoteSize(changed) };
 }
 
@@ -75,13 +75,13 @@ export function longestRoom(bounds, side, area) {
  *   tall: height chosen for a note beside the calendar; full: it takes all the room, above or below
  */
 export function roomFor(bounds, side, area, tasks = false, saved = null) {
-  if (side === 'bottom' && !tasks && !isLow(bounds)) return null; // the window has room for it
+  if (side === 'bottom' && !tasks && !isSmall(bounds) && !isLow(bounds)) return null; // the window has room for it
   const free = freeAround(bounds, area);
   const chosen = toNoteSize(saved);
   const wanted = (s) => {
     if (beside(s)) return chosen.wide ?? WIDE;
     if (!tasks) return HIGH;
-    return chosen.high ? Math.max(NOTE_LIMITS.high[0], chosen.high - emptyBelow(bounds, s)) : Math.max(HIGH / 2, HIGH_WITH_TASKS - emptyBelow(bounds, s));
+    return chosen.high ?? HIGH_WITH_TASKS;
   };
   const enough = (s) => Math.min(wanted(s), beside(s) ? WIDE : HIGH);
   const found = [side, OPPOSITE[side]].find((s) => free[s] >= enough(s));

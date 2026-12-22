@@ -3,7 +3,7 @@
 import S, { fmt } from '../shared/strings.js';
 import { buildMonthGrid, nextEvents } from '../shared/month.js';
 import { validateForm, eventToForm } from '../shared/form.js';
-import { toLook, feastOn, arrowsFor, isSmall, isLow, SIDES } from '../shared/look.js';
+import { toLook, feastOn, arrowsFor, isSmall, isLow, listCoversDays, SIDES } from '../shared/look.js';
 import { toEmails } from '../shared/people.js';
 import { COLOR_CHOICES, EVENT_COLORS } from '../shared/colors.js';
 import { REPEATS } from '../shared/recurrence.js';
@@ -352,10 +352,9 @@ function startSizing(e, room, out, end) {
   let at = from;
   let ready = null;
   const clamp = (v, min, max) => Math.round(Math.max(min, Math.min(v, max)));
-  const blank = () => parseFloat(root.style.getPropertyValue('--blank')) || 0;
   const wanted = () => {
     const outward = { left: from.x - at.x, right: at.x - from.x, top: from.y - at.y, bottom: at.y - from.y }[room.side];
-    const space = grown(room.side) + (room.side === 'bottom' ? blank() - 2 : -6);
+    const space = grown(room.side) + (room.side === 'bottom' ? -2 : -6);
     if (!onEdge(room)) return { height: clamp(height + outward, NOTE_MIN.height, space) };
     return {
       width: out ? clamp(width + outward, NOTE_MIN.width, space) : Math.round(width),
@@ -383,7 +382,7 @@ function startSizing(e, room, out, end) {
     sizing = wanted();
     renderUpcoming();
     // Only what was dragged: scaled screens round the rest, and it would change a little every time.
-    const size = !onEdge(room) ? sizing.height + (room.side === 'bottom' ? 2 - blank() : 6) : sizing.width + 6;
+    const size = !onEdge(room) ? sizing.height + (room.side === 'bottom' ? 2 : 6) : sizing.width + 6;
     const wish = { ...(out ? { size } : {}), ...(end ? { tall: sizing.height } : {}) };
     await queueSize(room, () => api.sizeNote(wish), true);
   };
@@ -560,6 +559,7 @@ function measure() {
   root.classList.toggle('narrow', cal.width <= 420);
   root.classList.toggle('small', small);
   root.classList.toggle('low', low);
+  root.classList.toggle('covers', listCoversDays(cal));
   if (wings.length) root.dataset.out = wings.map((w) => w.side).join(' ');
   else delete root.dataset.out;
   // The calendar holds on to the edge opposite to the one that moves.
@@ -569,24 +569,6 @@ function measure() {
   root.style.setProperty('--cal-w', `${cal.width - 2 * WINDOW_MARGIN}px`);
   root.style.setProperty('--cal-h', `${cal.height - 2 * WINDOW_MARGIN}px`);
   for (const s of SIDES) root.style.setProperty(`--${s}`, `${grown(s)}px`);
-  fitBlank();
-}
-
-/**
- * Empty space at the bottom of the calendar: a list below starts right after the arrow.
- * @returns {boolean} whether it changed
- */
-function fitBlank() {
-  const { style } = document.documentElement;
-  const before = style.getPropertyValue('--blank');
-  style.setProperty('--blank', '0px'); // the calendar at its full height
-  let blank = 0;
-  if (grown('bottom')) {
-    const last = [$('grid'), $('below'), $('status')].map((n) => n.getBoundingClientRect().bottom); // 0 when hidden
-    blank = Math.max(0, Math.floor($('upcoming').parentElement.getBoundingClientRect().bottom - Math.max(...last)));
-  }
-  style.setProperty('--blank', `${blank}px`);
-  return before !== `${blank}px`;
 }
 
 /** What the window has gained on that side. */
@@ -765,7 +747,7 @@ async function call(fn) {
 
 function goToMonth(year, month0) {
   view = { year, month0 };
-  if (low && $('upcoming').classList.contains('open')) openList(false); // it covers the days
+  if (listCoversDays(cal) && $('upcoming').classList.contains('open')) openList(false);
   renderHeader();
   renderGrid();
   syncWriteButtons();
@@ -1397,10 +1379,7 @@ async function start() {
   };
   api.onLook(setLook);
   // A month with one more week, or a message, moves what is below.
-  const below = new ResizeObserver(() => {
-    if (fitBlank()) renderUpcoming();
-    fitPattern();
-  });
+  const below = new ResizeObserver(fitPattern);
   for (const id of ['grid', 'upcoming', 'status']) below.observe($(id));
   api.onNotice(showNotice);
   if (FREE) api.onFold((v) => { if (v !== folded) { setFolded(v); tellFold(); } });

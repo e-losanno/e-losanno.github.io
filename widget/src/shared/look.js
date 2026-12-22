@@ -14,6 +14,8 @@ export const ARROWS = Object.freeze(['all', 'tasks']);
 export const isSmall = ({ width }) => width < 380;
 /** Too low for the days and the list together. */
 export const isLow = ({ width, height }) => height < (width < 380 ? 290 : 420);
+/** The same for the list alone: opened inside the window, it takes the place of the days. */
+export const listCoversDays = ({ width, height }) => height < (width < 380 ? 370 : 420);
 
 /** Known values only: a transparent background, no theme, the list below with everything in it otherwise. */
 export function toLook(settings) {

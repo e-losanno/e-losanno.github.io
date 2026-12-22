@@ -10,10 +10,11 @@ import { systemMouse } from './mouse.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'out');
-const START = { x: 400, y: 260, width: 260, height: 380 };
+const OLD = { x: 400, y: 260, width: 260, height: 380 }; // saved by a version that left the end of it empty
+const START = { ...OLD, height: 300 };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'widget-'));
 fs.mkdirSync(OUT, { recursive: true });
-fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ bounds: START }));
+fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ bounds: OLD }));
 
 const launch = () => _electron.launch({
   cwd: ROOT, args: ['.', `--user-data-dir=${dir}`, ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : [])], timeout: 20_000,
@@ -58,16 +59,15 @@ try {
   console.log('window', JSON.stringify(closed));
   if (!sameBounds(closed, START)) problem(`starts at ${JSON.stringify(closed)}`);
 
-  for (const [side, key] of [['right', 'width'], ['left', 'width'], ['top', 'height'], ['bottom', null]]) {
+  for (const [side, key] of [['right', 'width'], ['left', 'width'], ['top', 'height'], ['bottom', 'height']]) {
     await pick(S.tray.side, S.tray.sides[side]);
     await settle();
     await page.locator('#upcoming-toggle').click();
     await settle();
     const open = await bounds();
-    const rows = await page.locator(key ? '#out .row' : '#upcoming .row').count();
+    const rows = await page.locator('#out .row').count();
     console.log(`  ${side}: ${JSON.stringify(open)}, ${rows} rows`);
-    if (key && !(open[key] > closed[key] + 100)) problem(`${side}: the window did not make room`);
-    if (!key && !sameBounds(open, closed, 0)) problem('bottom: the window must stay the same');
+    if (!(open[key] > closed[key] + 100)) problem(`${side}: the window did not make room`);
     if (rows < 4) problem(`${side}: ${rows} rows`);
     if (!sameBounds(await calendarOnScreen(), calendar)) problem(`${side}: the calendar moved to ${JSON.stringify(await calendarOnScreen())}`);
     await page.screenshot({ path: path.join(OUT, `finestra-${side}.png`) });
@@ -359,6 +359,9 @@ try {
   // One written on the phone shows only its first line here.
   await app.close();
   fs.writeFileSync(path.join(dir, 'notes.json'), JSON.stringify([...notes, { key: 'g1', id: 'g1', listId: 'L', text: 'Dal telefono', dirty: false }]));
+  // Small, and as high as the user wants it: it is not made lower again.
+  const high = { ...moved, width: 260, height: 420 };
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ ...saved, bounds: high }));
   app = await launch();
   const mine = 'Codice cancello\n4471';
   const heights = {};
@@ -371,6 +374,8 @@ try {
     }
   }
   if (!(heights['Dal telefono'] < 75)) problem(`the note from the phone is open: ${JSON.stringify(heights)}`);
+  const reopened = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => /index\.html$/.test(w.webContents.getURL()))?.getBounds());
+  if (!reopened || !sameBounds(reopened, high)) problem(`the calendar came back at ${JSON.stringify(reopened)}`);
   if (!again) problem('the note did not come back');
   else {
     const back = await (await windowOf(again)).get();

@@ -523,8 +523,8 @@ button.tasks-title:hover { text-decoration: underline; }
 /* While the window grows on one side, the calendar holds on to the opposite edge: see measure. */
 [data-out][data-hold-x=left] .wid, .small[data-out][data-hold-x=left] .overlay { right: auto; left: calc(6px + var(--left)); width: var(--cal-w); }
 [data-out][data-hold-x=right] .wid, .small[data-out][data-hold-x=right] .overlay { left: auto; right: calc(6px + var(--right)); width: var(--cal-w); }
-[data-out][data-hold-y=top] .wid { bottom: auto; top: calc(6px + var(--top)); height: calc(var(--cal-h) - var(--blank)); }
-[data-out][data-hold-y=bottom] .wid { top: auto; bottom: calc(6px + var(--bottom) + var(--blank)); height: calc(var(--cal-h) - var(--blank)); }
+[data-out][data-hold-y=top] .wid { bottom: auto; top: calc(6px + var(--top)); height: var(--cal-h); }
+[data-out][data-hold-y=bottom] .wid { top: auto; bottom: calc(6px + var(--bottom)); height: var(--cal-h); }
 .small[data-out] .overlay { top: calc(6px + var(--top)); }
 .wid:has(.overlay:not([hidden])) { z-index: 1; } /* a card comes before the lists */
 
@@ -533,13 +533,13 @@ button.tasks-title:hover { text-decoration: underline; }
 .out[data-at=right] { right: 6px; width: calc(var(--right) - 6px); }
 .out:is([data-at=top], [data-at=bottom]) { left: calc(6px + var(--left)); width: var(--cal-w); }
 .out[data-at=top] { bottom: calc(100% - var(--top)); max-height: calc(var(--top) - 6px); }
-.out[data-at=bottom] { top: calc(var(--top) + var(--cal-h) - var(--blank) + 8px); max-height: calc(var(--bottom) + var(--blank) - 2px); }
+.out[data-at=bottom] { top: calc(var(--top) + var(--cal-h) + 8px); max-height: calc(var(--bottom) - 2px); }
 
 /* The note with the size chosen for it. Beside the calendar it holds on to it while the window changes. */
 .out.sized { align-content: stretch; grid-template-rows: minmax(0, 1fr); }
 .out.sized .paper { align-content: start; min-height: max-content; } /* its bottom edge counts too: see fit */
 .out.sized[data-at=top]:not(.sizing) { height: calc(var(--top) - 6px); }
-.out.sized[data-at=bottom]:not(.sizing) { height: calc(var(--bottom) + var(--blank) - 2px); }
+.out.sized[data-at=bottom]:not(.sizing) { height: calc(var(--bottom) - 2px); }
 .out.sizing { user-select: none; }
 .out.sizing[data-at=left] { left: auto; right: calc(var(--right) + var(--cal-w) + 12px); }
 .out.sizing[data-at=right] { right: auto; left: calc(var(--left) + var(--cal-w) + 12px); }
@@ -796,7 +796,9 @@ button.tasks-title:hover { text-decoration: underline; }
   .nav .add { padding: 0; font-size: 16px; line-height: 1; }
 
   .dn { font-size: 11px; line-height: 14px; }
-  .grid { flex: none; grid-auto-rows: 25px; gap: 1px; }
+  /* The weeks share all the height, at least 25px each. */
+  .grid { flex: 1 0 129px; grid-auto-rows: minmax(25px, 34px); align-content: space-between; gap: 1px; }
+  .grid:has(> :nth-child(36)) { flex-basis: 155px; }
   .c { align-items: center; padding: 1px 3px; background: none; }
   .c .n { font-size: 13px; line-height: 15px; }
   .c.we .n { color: var(--weekend); }
@@ -831,13 +833,16 @@ button.tasks-title:hover { text-decoration: underline; }
   .event-form .two { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 
-/* --- low window: only the arrow under the days, and the open list takes their
-   place when it cannot open below. The status line shows only when it has
-   something to say. --- */
-:where(.low) {
-  .status.plain { display: none; }
+/* --- not high enough for both: a list that cannot open outside takes the place of the days --- */
+:where(.covers) {
   .body:has(> .list.open) > :is(.dnames, .grid) { display: none; }
   .list.open { flex: 0 1 auto; align-content: start; min-height: 0; margin-top: 0; overflow: hidden; }
+}
+
+/* --- low window: only the arrow under the days. The status line shows only
+   when it has something to say. --- */
+:where(.low) {
+  .status.plain { display: none; }
   .steps .intro { display: none; }
   .steps .hint { margin-bottom: 5px; font-size: 11px; line-height: 1.3; }
   .steps > .btn { padding: 5px 8px; margin-bottom: 2px; }

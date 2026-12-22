@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, noteSizeAfter, longestRoom, withRoom, withinReach, placeBeside, lineUp } from '../src/main/placement.js';
+import { withoutEmptyEnd, SIZES, MIN_SIZE, resizeAnchored, roomFor, planRooms, noteSizeAfter, longestRoom, withRoom, withinReach, placeBeside, lineUp } from '../src/main/placement.js';
 import S from '../src/shared/strings.js';
 
 const area = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -33,11 +33,18 @@ test('growing never leaves the work area, on a second display too', () => {
   expect(tiny).toMatchObject({ x: 0, y: 0 });
 });
 
+test('a small calendar loses the empty end it had, and nothing else changes', () => {
+  const at = { x: 40, y: 900, width: 240 };
+  expect(withoutEmptyEnd({ ...at, height: 368 })).toEqual({ ...at, height: 300 });
+  for (const b of [{ ...at, height: 260 }, { ...at, width: 460, height: 600 }]) expect(withoutEmptyEnd(b)).toEqual(b);
+});
+
 describe('room for the list', () => {
   const area = { x: 0, y: 0, width: 1920, height: 1040 };
   const small = { x: 800, y: 300, width: 260, height: 380 };
-  test('below stays in the window, unless it is too low', () => {
-    expect(roomFor(small, 'bottom', area)).toBeNull();
+  test('below stays in the window only where the days can give way', () => {
+    expect(roomFor({ ...small, width: 460, height: 600 }, 'bottom', area)).toBeNull();
+    expect(roomFor(small, 'bottom', area)).toEqual({ side: 'bottom', size: 190 });
     expect(roomFor({ ...small, height: 260 }, 'bottom', area)).toMatchObject({ side: 'bottom' });
   });
   test('the chosen side, or the opposite at the edge of the screen, or none', () => {
@@ -54,7 +61,7 @@ describe('room for the list', () => {
     expect(roomFor(large, 'bottom', area, true)).toEqual({ side: 'bottom', size: 290 });
     expect(roomFor({ ...large, y: 200 }, 'bottom', area, true)).toEqual({ side: 'bottom', size: 240 });
     expect(roomFor({ ...large, y: 400 }, 'bottom', area, true)).toEqual({ side: 'top', size: 290 });
-    expect(roomFor(small, 'bottom', area, true)).toEqual({ side: 'bottom', size: 172 }); // 118 are already there, empty
+    expect(roomFor(small, 'bottom', area, true)).toEqual({ side: 'bottom', size: 290 });
     expect(roomFor(small, 'right', area, true)).toEqual(roomFor(small, 'right', area));
   });
   test('events and to-do list: together, or each on its own side', () => {
@@ -65,7 +72,8 @@ describe('room for the list', () => {
     expect(plan(small, 'right', 'same')).toEqual({ events: right, tasks: right });
     expect(plan(small, 'right', 'right')).toEqual({ events: right, tasks: right });
     expect(plan(small, 'right', 'left')).toEqual({ events: right, tasks: left });
-    expect(plan(small, 'bottom', 'left')).toEqual({ events: null, tasks: left }); // the events inside
+    expect(plan(small, 'bottom', 'left')).toEqual({ events: { side: 'bottom', size: 190 }, tasks: left });
+    expect(plan({ ...small, width: 460, height: 600 }, 'bottom', 'left')).toEqual({ events: null, tasks: left }); // the events inside
     expect(plan(small, 'right', 'top')).toEqual({ events: right, tasks: { side: 'top', size: 290 } });
     expect(plan(small, 'right', 'left', 'tasks')).toEqual({ events: null, tasks: left });
     expect(plan(small, 'right', 'same', 'tasks')).toEqual({ events: null, tasks: right });
@@ -79,18 +87,18 @@ describe('room for the list', () => {
   });
   test('the note as large as chosen, on each side', () => {
     const plan = (bounds, tasksSide, noteSize, side = tasksSide === 'bottom' ? 'right' : 'bottom') => planRooms(bounds, { side, tasksSide, arrow: 'all', noteSize }, area, true).tasks;
-    const beside = noteSizeAfter(undefined, small, 'left', { size: 320 });
+    const beside = noteSizeAfter(undefined, 'left', { size: 320 });
     expect(plan(small, 'left', beside)).toEqual({ side: 'left', size: 320 });
     expect(plan(small, 'right', beside)).toEqual({ side: 'right', size: 320 });
     expect(plan(small, 'top', beside)).toEqual({ side: 'top', size: 290 }); // above, as always
-    const both = noteSizeAfter(noteSizeAfter(beside, small, 'left', { size: 200, tall: 150 }), small, 'top', { size: 400 });
+    const both = noteSizeAfter(noteSizeAfter(beside, 'left', { size: 200, tall: 150 }), 'top', { size: 400 });
     expect(plan({ ...small, y: 450 }, 'top', both)).toEqual({ side: 'top', size: 400, full: true });
     expect(plan(small, 'left', both)).toEqual({ side: 'left', size: 200, tall: 150 });
-    expect(noteSizeAfter(both, small, 'left', { size: 210 })).toEqual({ ...both, wide: 210 }); // only the width
-    expect(noteSizeAfter(both, small, 'left', { tall: 300 })).toEqual({ ...both, tall: 300 }); // only the height
-    expect(noteSizeAfter(both, small, 'left', { size: 'x' })).toEqual(both);
-    // Below the small layout the empty end of the window is part of it: the same size comes back.
-    for (const size of [44, 100, 300]) expect(plan(small, 'bottom', noteSizeAfter(null, small, 'bottom', { size }))).toEqual({ side: 'bottom', size, full: true });
+    expect(noteSizeAfter(both, 'left', { size: 210 })).toEqual({ ...both, wide: 210 }); // only the width
+    expect(noteSizeAfter(both, 'left', { tall: 300 })).toEqual({ ...both, tall: 300 }); // only the height
+    expect(noteSizeAfter(both, 'left', { size: 'x' })).toEqual(both);
+    // The same size comes back.
+    for (const size of [44, 100, 300]) expect(plan(small, 'bottom', noteSizeAfter(null, 'bottom', { size }))).toEqual({ side: 'bottom', size, full: true });
     // Less where the screen ends, and on the opposite side when there is no room at all.
     expect(plan({ ...small, x: 260 }, 'left', { wide: 400 })).toEqual({ side: 'left', size: 260 });
     expect(plan({ ...small, x: 100 }, 'left', { wide: 400 })).toEqual({ side: 'right', size: 400 });
