@@ -187,6 +187,7 @@ function eventRow(ev, left, text) {
 
 function render() {
   renderHeader();
+  if (!FREE) renderArrows(); // first: the days take the room that is left
   renderGrid();
   renderUpcoming();
   renderStatus();
@@ -256,8 +257,19 @@ function fitCell(node) {
   }
 }
 
+const onEdge = ({ side }) => side === 'left' || side === 'right';
+
+/**
+ * An arrow for a list on the left or on the right is on that edge of the calendar; the others are under the days.
+ * @returns {boolean} whether the days have more or less room than before
+ */
 function renderArrows() {
   const arrows = arrowsFor(look, !!state.tasks);
+  const below = arrows.filter((a) => !onEdge(a)).length;
+  const before = $('widget').className + $('upcoming').className;
+  for (const s of ['left', 'right']) $('widget').classList.toggle(`edge-${s}`, arrows.some((a) => a.side === s));
+  $('upcoming').classList.toggle('bare', !below);
+  $('todo-toggle').classList.toggle('slip', below === 2);
   for (const [i, node] of [$('upcoming-toggle'), $('todo-toggle')].entries()) {
     const arrow = arrows[i];
     node.hidden = !arrow;
@@ -265,10 +277,12 @@ function renderArrows() {
     const open = arrow.opens.every((k) => listOpen.has(k));
     const [show, hide] = arrow.opens[0] === 'tasks' ? [S.tasks.show, S.tasks.hide] : [S.showUpcoming, S.hideUpcoming];
     node.dataset.side = arrow.side; // it points to where the list opens
+    node.classList.toggle('edge', onEdge(arrow));
     node.setAttribute('aria-expanded', String(open));
     node.title = open ? hide : show;
     node.setAttribute('aria-label', node.title);
   }
+  return before !== $('widget').className + $('upcoming').className;
 }
 
 function renderUpcoming() {
@@ -461,7 +475,7 @@ function fitBlank() {
   style.setProperty('--blank', '0px'); // the calendar at its full height
   let blank = 0;
   if (grown('bottom')) {
-    const last = [$('upcoming-toggle'), $('status')].map((n) => n.getBoundingClientRect().bottom); // 0 when hidden
+    const last = [$('upcoming-toggle'), $('todo-toggle'), $('status')].map((n) => n.getBoundingClientRect().bottom); // 0 when hidden
     blank = Math.max(0, Math.floor($('upcoming').parentElement.getBoundingClientRect().bottom - Math.max(...last)));
   }
   style.setProperty('--blank', `${blank}px`);
@@ -1265,10 +1279,11 @@ async function start() {
     if (['side', 'tasksSide', 'arrow'].some((k) => look[k] !== before[k])) openList(false);
     const themed = document.documentElement.dataset.theme !== theme;
     document.documentElement.dataset.theme = theme;
-    renderUpcoming(); // the arrow points to that side, and a decorated note holds fewer rows
+    const moved = !FREE && renderArrows();
+    renderUpcoming(); // a decorated note holds fewer rows
     if (themed && folded) tellFold();
-    if (!themed) return;
-    renderGrid(); // the decorations take a little room
+    if (!themed && !moved) return;
+    renderGrid(); // the decorations and the arrows take a little room
     fitSnow(); // the grid may move without changing size
     syncWriteButtons();
   };

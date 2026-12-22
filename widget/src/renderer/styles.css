@@ -244,6 +244,7 @@ button:disabled { cursor: default; opacity: .45; }
 
 /* Closed, only the arrow is left. */
 .list:not(.open) { margin-top: 2px; padding: 0; border: 0; background: none; }
+.list.bare:not(.open) { margin-top: 0; }
 
 .toggle {
   display: grid;
@@ -268,19 +269,26 @@ button:disabled { cursor: default; opacity: .45; }
 /* The arrow points to where the list opens, and back. */
 .toggle[data-side=top]::before { transform: translateY(2px) rotate(-135deg); }
 .toggle[data-side=top][aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
-.toggle[data-side=right] { justify-items: end; padding-right: 6px; }
-.toggle[data-side=left] { justify-items: start; padding-left: 6px; }
 .toggle[data-side=right]::before, .toggle[data-side=left][aria-expanded=true]::before { transform: rotate(-45deg); }
 .toggle[data-side=left]::before, .toggle[data-side=right][aria-expanded=true]::before { transform: rotate(135deg); }
 
-/* The to-do list has its own arrow when it opens on its own: a slip of its note, on that side. */
+/* A list on the left or on the right has its arrow on that edge, as tall as the days. */
+.grid { anchor-name: --days; }
+.wid { --edge: 18px; }
+.wid.edge-left { padding-left: var(--edge); }
+.wid.edge-right { padding-right: var(--edge); }
+.toggle.edge { position: absolute; top: anchor(--days top, 0px); width: 16px; height: anchor-size(--days height, 100%); }
+.toggle.edge[data-side=left] { left: calc(1px - var(--edge)); }
+.toggle.edge[data-side=right] { right: calc(1px - var(--edge)); }
+.body:has(> .overlay:not([hidden])) .toggle.edge { opacity: .4; pointer-events: none; } /* behind the card */
+.wid.gated .toggle.edge { visibility: hidden; }
+
+/* Two arrows under the days: the one of the to-do list is a slip of its note. */
 .arrows { display: flex; gap: 6px; }
-.todo-toggle { flex: none; width: 34px; justify-items: center; padding: 0; background: var(--paper, var(--chip)); color: var(--ink); }
-.todo-toggle[data-side] { justify-items: center; padding: 0; }
-.todo-toggle[data-side=left] { order: -1; }
-:root:not([data-note=none]) .todo-toggle, :root:not([data-note=none]) .todo-toggle:hover { background: var(--paper); color: #26241c; }
-.todo-toggle:hover { filter: brightness(.94); }
 .toggle:hover { color: var(--ink); background: var(--chip); }
+.toggle.slip { flex: none; width: 34px; background: var(--paper, var(--chip)); color: var(--ink); }
+:root:not([data-note=none]) .toggle.slip { color: #26241c; }
+.toggle.slip:hover { filter: brightness(.94); }
 
 :is(.list, .out) .empty { color: var(--mute); font-size: 13px; line-height: 18px; }
 
@@ -805,10 +813,10 @@ button.tasks-title:hover { text-decoration: underline; }
   .steps > .btn { padding: 5px 8px; margin-bottom: 2px; }
 
   /* With a message, the arrow sits at the end of its line. */
-  .status:not(.plain) { padding-right: 32px; }
-  .body:has(> .status:not(.plain)) > .list:not(.open) { order: 1; align-self: flex-end; width: 28px; margin-top: -16px; }
-  .body:has(.todo-toggle:not([hidden])) > .status:not(.plain) { padding-right: 72px; }
-  .body:has(> .status:not(.plain)) > .list:not(.open):has(.todo-toggle:not([hidden])) { width: 68px; }
+  .list:not(.bare) ~ .status:not(.plain) { padding-right: 32px; }
+  .body:has(> .status:not(.plain)) > .list:not(.open, .bare) { order: 1; align-self: flex-end; width: 28px; margin-top: -16px; }
+  .body:has(.slip:not([hidden])) > .status:not(.plain) { padding-right: 72px; }
+  .body:has(> .status:not(.plain)) > .list:not(.open):has(.slip:not([hidden])) { width: 68px; }
 }
 
 /* --- Christmas theme (menu: Tema > Natale): still pictures, nothing moves,

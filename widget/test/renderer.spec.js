@@ -1090,6 +1090,63 @@ try {
     }
   });
 
+  separate('a list on the left or on the right has its arrow on that edge, like the one below', async () => {
+    const room = (side) => ({ side, size: side === 'left' || side === 'right' ? 246 : 190 });
+    const cases = [[260, 380, 'bottom', 'left', 'none'], [460, 600, 'bottom', 'left', 'none'], [240, 260, 'bottom', 'left', 'christmas'], [460, 380, 'bottom', 'right', 'none'], [240, 260, 'left', 'right', 'none'], [260, 380, 'left', 'bottom', 'none'], [380, 480, 'left', 'same', 'christmas']];
+    await Promise.all(cases.map(async ([width, height, events, tasks, theme]) => {
+      const at = `${width}x${height} ${events}+${tasks} ${theme}`;
+      const own = tasks === 'same' ? events : tasks;
+      const { ctx2, p2, push } = await widget(width, height, { events: room(events), tasks: room(own) }, { side: events, tasksSide: tasks, theme });
+      await push({ items: TODO, error: '' });
+      const see = () => p2.evaluate(() => {
+        const box = (n) => { const { left, top, right, bottom } = n.getBoundingClientRect(); return { left, top, right, bottom }; };
+        const [nav, title] = [document.querySelector('.nav'), document.querySelector('#month-title')].map(box);
+        const arrows = [...document.querySelectorAll('.toggle')].filter((n) => !n.hidden).map((n) => {
+          const s = getComputedStyle(n);
+          const c = box(n);
+          return { side: n.dataset.side, ...c, look: [s.color, s.backgroundColor, getComputedStyle(n, '::before').width], onTop: document.elementFromPoint((c.left + c.right) / 2, (c.top + c.bottom) / 2) === n };
+        });
+        return { wid: box(document.querySelector('.wid')), days: box(document.querySelector('.grid')), arrows, header: nav.left - title.right, status: box(document.querySelector('#status')) };
+      });
+      const check2 = (r, what) => {
+        const info = `${what}, ${at}: ${JSON.stringify(r)}`;
+        for (const a of r.arrows) {
+          ok(a.onTop && a.left >= r.wid.left && a.right <= r.wid.right && a.bottom <= r.wid.bottom, `cannot be clicked, ${info}`);
+          if (a.side === 'left') ok(a.right <= r.days.left && a.left - r.wid.left <= 4, `not on the left edge, ${info}`);
+          else if (a.side === 'right') ok(a.left >= r.days.right && r.wid.right - a.right <= 4, `not on the right edge, ${info}`);
+          else ok(a.top >= r.days.bottom - 0.5 && a.right - a.left >= (what === 'with a message' ? 28 : 100), `not under the days, ${info}`);
+          if (a.side !== 'bottom') ok(Math.abs(a.top - r.days.top) <= 1 && Math.abs(a.bottom - r.days.bottom) <= 1, `not as tall as the days, ${info}`);
+          eq(a.look, r.arrows[0].look, `another look, ${info}`);
+        }
+        ok(r.header >= 0, `header, ${info}`);
+      };
+      await p2.mouse.move(1, 1);
+      const closed = await see();
+      eq(closed.arrows.map((a) => a.side), tasks === 'same' ? [events] : [events, tasks], `one for each list, ${at}`);
+      check2(closed, 'closed');
+      await p2.screenshot({ path: path.join(OUT, `bordo-${width}-${events}-${tasks}.png`) });
+      const toggles = p2.locator('.toggle:not([hidden])');
+      for (let i = 0; i < closed.arrows.length; i++) await toggles.nth(i).click();
+      await p2.waitForSelector('.row');
+      await p2.waitForSelector('.task');
+      await p2.mouse.move(1, 1);
+      check2(await see(), 'open');
+      await p2.screenshot({ path: path.join(OUT, `bordo-${width}-${events}-${tasks}-aperto.png`) });
+      for (let i = 0; i < closed.arrows.length; i++) await toggles.nth(i).click();
+      await p2.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && !document.documentElement.dataset.out, [width, height]);
+      await p2.mouse.move(1, 1);
+      await p2.evaluate(() => window.__fake.push({ status: 'offline' }));
+      const message = await see();
+      check2(message, 'with a message');
+      ok(message.status.bottom <= message.wid.bottom && message.status.top >= message.days.bottom - 0.5, `message, ${at}: ${JSON.stringify(message)}`);
+      // The to-do list off: its arrow goes, and the days take the place back.
+      await p2.evaluate(() => window.__fake.push({ status: 'ok', tasks: null }));
+      eq((await see()).arrows.map((a) => a.side), [events], `to-do list off, ${at}`);
+      check2(await see(), 'to-do list off');
+      await ctx2.close();
+    }));
+  });
+
   separate('to-do list as a sticky note on a side of its own; the calendar stays still', async () => {
     const room = (side) => ({ side, size: side === 'left' || side === 'right' ? 246 : 190 });
     const cases = [[260, 380, 'left', 'right'], [380, 480, 'top', 'bottom'], [460, 600, null, 'right'], [260, 380, 'right', 'top'], [240, 260, 'bottom', 'left']];
