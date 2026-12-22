@@ -643,6 +643,20 @@ try {
     }
   });
 
+  await check('Christmas with the arrow: decorations only while the list is open, days stay put', async () => {
+    const garland = () => page.locator('.wid').evaluate((n) => getComputedStyle(n, '::after').content !== 'none');
+    const top = async () => (await page.locator('.dnames').boundingBox()).y;
+    await fake(() => window.__fake.look({ theme: 'christmas' }));
+    eq(await garland(), false, 'closed');
+    const y = await top();
+    await page.locator('.list .toggle').click();
+    eq(await garland(), true, 'open');
+    eq(await top(), y, 'the days moved');
+    await page.locator('.list .toggle').click();
+    eq(await garland(), false, 'closed again');
+    await fake(() => window.__fake.look({ theme: 'none' }));
+  });
+
   await check('Christmas theme: decorations, nothing cut off or moving, and off again', async () => {
     for (const [width, height, background] of [[460, 600, 'clear'], [460, 600, 'solid'], [260, 380, 'clear']]) {
       const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, timezoneId: 'Europe/Rome', locale: 'it-IT' });
@@ -657,7 +671,7 @@ try {
       await p2.waitForSelector('.c');
       await p2.evaluate((b) => {
         document.documentElement.style.background = 'linear-gradient(160deg,#16355f 0%,#2d5f8f 45%,#7fa7c4 100%)';
-        window.__fake.look({ background: b, theme: 'christmas' });
+        window.__fake.look({ background: b, theme: 'christmas-always' });
       }, background);
       await p2.waitForTimeout(150);
       eq(files, [200, 200], 'pictures loaded');

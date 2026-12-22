@@ -39,6 +39,7 @@ let noticeTimer = null;
 let editingTold = false;
 /** The coming events are private: shown on request, hidden again when the mouse leaves. */
 let listOpen = false;
+let chosenTheme = 'none';
 let hideListTimer = null;
 
 // --- small helpers ---
@@ -246,10 +247,18 @@ function renderUpcoming() {
   while (list.children.length > 2 && list.scrollHeight > list.clientHeight + 0.5) list.lastChild.remove();
 }
 
+/** The room for the decorations is kept while they are off, so the days do not jump. */
+function applyTheme() {
+  const on = chosenTheme === 'christmas-always' || (chosenTheme === 'christmas' && listOpen);
+  document.documentElement.dataset.theme = on ? 'christmas' : 'none';
+  document.documentElement.classList.toggle('festive', chosenTheme !== 'none');
+}
+
 function openList(open) {
   clearTimeout(hideListTimer);
   if (listOpen === open) return;
   listOpen = open;
+  applyTheme();
   renderUpcoming();
   renderGrid(); // the days get more or less room
   syncWriteButtons();
@@ -682,8 +691,9 @@ async function start() {
   const setLook = (l) => {
     const { background, theme } = toLook(l);
     document.documentElement.dataset.bg = background;
-    if (document.documentElement.dataset.theme === theme) return;
-    document.documentElement.dataset.theme = theme;
+    if (chosenTheme === theme) return;
+    chosenTheme = theme;
+    applyTheme();
     renderGrid(); // the decorations take a little room
     syncWriteButtons();
   };
