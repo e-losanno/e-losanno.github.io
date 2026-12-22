@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook, arrowsFor, isLow, isSmall } from '../src/shared/look.js';
+import { BACKGROUNDS, THEMES, SIDES, TASKS_SIDES, NOTES, ARROWS, toLook, feastOn, arrowsFor, isLow, isSmall } from '../src/shared/look.js';
 import { COLOR_CHOICES, EVENT_COLORS, isColorId } from '../src/shared/colors.js';
 import S from '../src/shared/strings.js';
 
@@ -11,6 +11,13 @@ test('keeps known looks, falls back to transparent without a theme', () => {
 
 test('the second Christmas of version 0.5.1 is Christmas', () => {
   expect(toLook({ theme: 'christmas-always' }).theme).toBe('christmas');
+});
+
+test('every theme with a feast marks one day of the year, Easter on its Sunday', () => {
+  const daysOf = (year) => [...Array(366)].map((_, i) => new Date(Date.UTC(year, 0, 1 + i)).toISOString().slice(0, 10)).filter((d) => d.startsWith(String(year)));
+  for (const t of THEMES) expect(daysOf(2027).filter((d) => feastOn(t, d)).length).toBe(['none', 'black', 'professional'].includes(t) ? 0 : 1);
+  for (const d of ['2026-04-05', '2027-03-28', '2028-04-16', '2029-04-01', '2030-04-21', '2038-04-25', '2285-03-22']) expect(feastOn('easter', d)).toBe('🐣');
+  expect(feastOn('christmas', '2026-12-25')).toBe('🎄');
 });
 
 test('everything in the menus and in the form has a name', () => {

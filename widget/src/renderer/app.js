@@ -3,7 +3,7 @@
 import S, { fmt } from '../shared/strings.js';
 import { buildMonthGrid, nextEvents } from '../shared/month.js';
 import { validateForm, eventToForm } from '../shared/form.js';
-import { toLook, arrowsFor, isSmall, isLow, SIDES } from '../shared/look.js';
+import { toLook, feastOn, arrowsFor, isSmall, isLow, SIDES } from '../shared/look.js';
 import { toEmails } from '../shared/people.js';
 import { COLOR_CHOICES, EVENT_COLORS } from '../shared/colors.js';
 import { REPEATS } from '../shared/recurrence.js';
@@ -217,7 +217,8 @@ function renderGrid() {
 
 function cellNode(c) {
   const node = el('div', { cls: `c${c.inMonth ? '' : ' o'}${c.isToday ? ' t' : ''}${dowOf(c.date) > 4 ? ' we' : ''}`, attrs: { 'data-date': c.date } });
-  node.append(el('span', { cls: 'n', text: String(c.day) }));
+  const feast = feastOn(look.theme, c.date);
+  node.append(el('span', { cls: 'n', text: String(c.day), attrs: feast ? { 'data-feast': feast } : {} }));
   c.events.forEach((ev, i) => {
     const label = el('button', {
       cls: `e ${answerClass(ev)}`, text: ev.title, attrs: { type: 'button', title: ev.title },
@@ -540,11 +541,11 @@ function redrawTasks() {
   syncWriteButtons();
 }
 
-/** The snow of the Christmas theme ends with the calendar, or with the list when it is open. */
-function fitSnow() {
+/** The pattern of a theme ends with the calendar, or with the list when it is open. */
+function fitPattern() {
   if (FREE) return;
   const end = $($('upcoming').classList.contains('open') ? 'upcoming' : 'grid').getBoundingClientRect().bottom;
-  $('widget').style.setProperty('--snow-height', `${Math.ceil(end - $('widget').getBoundingClientRect().top)}px`);
+  $('widget').style.setProperty('--pattern-height', `${Math.ceil(end - $('widget').getBoundingClientRect().top)}px`);
 }
 
 /** Layout by the size of the calendar, which does not change while the window makes room for the list. */
@@ -599,7 +600,7 @@ function redraw() {
   renderHeader();
   renderUpcoming();
   renderGrid(); // the days get more or less room
-  fitSnow();
+  fitPattern();
   syncWriteButtons();
 }
 
@@ -1390,14 +1391,14 @@ async function start() {
     if (themed && folded) tellFold();
     if (!themed && !moved) return;
     renderGrid(); // the decorations and the arrows take a little room
-    fitSnow(); // the grid may move without changing size
+    fitPattern(); // the grid may move without changing size
     syncWriteButtons();
   };
   api.onLook(setLook);
   // A month with one more week, or a message, moves what is below.
   const below = new ResizeObserver(() => {
     if (fitBlank()) renderUpcoming();
-    fitSnow();
+    fitPattern();
   });
   for (const id of ['grid', 'upcoming', 'status']) below.observe($(id));
   api.onNotice(showNotice);

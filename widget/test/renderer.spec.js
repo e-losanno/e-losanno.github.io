@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import S, { fmt } from '../src/shared/strings.js';
+import { THEMES } from '../src/shared/look.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'out');
@@ -1419,7 +1420,7 @@ try {
   });
 
   separate('a note that someone sent: a closed envelope, that opens with a click', async () => {
-    for (const [theme, reduced] of [['none', false], ['christmas', false], ['none', true]]) {
+    for (const [theme, reduced] of [['none', false], ['christmas', false], ['wizards', false], ['none', true]]) {
       const { ctx2, p2 } = await widget(230, 230, null, { theme }, 'note.html', '#text', { key: 'k', text: 'Ci vediamo alle 8?\n\n— Marco', synced: false, folded: false, color: 'pink', from: 'Marco', fresh: true });
       if (reduced) await p2.emulateMedia({ reducedMotion: 'reduce' });
       await p2.waitForSelector('#letter');
@@ -1580,6 +1581,71 @@ try {
     const box = await text.boundingBox();
     ok(box.height >= 30 && box.y + box.height <= 130, `smallest ${JSON.stringify(box)}`);
     await ctx2.close();
+  });
+
+  separate('every theme: readable, whole, and gone without a trace', async () => {
+    const plain = ['black', 'professional']; // no decorations
+    const wrong = [];
+    const fine = (cond, what) => { if (!cond) wrong.push(what); }; // all of them at once
+    const cases = [[460, 600, 'solid', 'yellow'], [380, 480, 'light', 'none'], [260, 380, 'clear', 'yellow'], [240, 260, 'solid', 'pink'], [460, 600, 'clear', 'none']];
+    await Promise.all(cases.map(async ([width, height, background, note], n) => {
+      const look = { background, note, side: 'bottom', tasksSide: 'left' };
+      const { ctx2, p2, setLook, push } = await widget(width, height, { events: { side: 'bottom', size: 190 }, tasks: { side: 'left', size: 246 } }, look);
+      const missing = [];
+      p2.on('response', (r) => { if (r.status() >= 400) missing.push(r.url()); });
+      await push({ items: TODO, error: '' });
+      const see = () => p2.evaluate(() => {
+        const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const rgb = (...layers) => { probe.clearRect(0, 0, 1, 1); for (const c of layers) { probe.fillStyle = c; probe.fillRect(0, 0, 1, 1); } return [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const light = (c) => { const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return Math.round(((x + 0.05) / (y + 0.05)) * 10) / 10; };
+        const css = (n, k, of) => getComputedStyle(typeof n === 'string' ? document.querySelector(n) : n, of)[k];
+        const own = (k, n = '#widget') => getComputedStyle(document.querySelector(n)).getPropertyValue(k).trim();
+        const box = (n) => document.querySelector(n).getBoundingClientRect();
+        // The worst case: white behind a light panel, black behind a dark one.
+        const panel = css('#widget', 'backgroundColor');
+        const behind = ['#000', '#fff'].map((d) => rgb(d, panel));
+        const onPanel = (c) => Math.min(...behind.map((b) => contrast(rgb(c), b)));
+        const h1 = document.querySelector('.whead h1');
+        const paper = document.querySelector('.paper');
+        return {
+          text: Object.fromEntries(['--ink', '--mute', '--weekend', '--today', '--more', '--err'].map((k) => [k, onPanel(own(k))])), title: onPanel(css(h1, 'color')),
+          button: contrast(rgb(css('.nav .add', 'color')), rgb(css('.nav .add', 'backgroundColor'))),
+          ticks: paper ? Math.min(...[...paper.querySelectorAll('.tick')].map((t) => contrast(rgb(css(t, 'borderTopColor')), rgb(own('--paper', 'html') || '#000')))) : null,
+          cutTitle: h1.scrollWidth > h1.clientWidth + 1, cutDays: [...document.querySelectorAll('.grid .c')].filter((c) => c.scrollHeight > c.clientHeight + 0.5).length,
+          end: Math.max(box('.grid').bottom, box('#below').bottom) - box('#widget').bottom, head: h1.getBoundingClientRect().top - box('#widget').top,
+          note: paper && { cut: [...paper.querySelectorAll('.task')].at(-1).getBoundingClientRect().bottom - paper.parentElement.getBoundingClientRect().bottom, head: paper.querySelector('.tasks-title').getBoundingClientRect().top - paper.getBoundingClientRect().top },
+          strip: css('#widget', 'backgroundImage', '::after'), look: ['backgroundColor', 'paddingTop', 'borderRadius'].map((k) => css('#widget', k)).join(), moving: document.getAnimations().length,
+        };
+      });
+      const none = await see();
+      for (const theme of THEMES.slice(1)) {
+        await setLook({ ...look, theme });
+        const at = `${theme} ${width}x${height} ${background}`;
+        const closed = await see();
+        const info = `${at}: ${JSON.stringify(closed)}`;
+        if (background === 'solid') fine([...Object.values(closed.text), closed.title].every((v) => v >= 4.5), `hard to read, ${info}`);
+        fine(closed.button >= 4.5, `button, ${info}`);
+        fine(!closed.cutTitle && !closed.cutDays && closed.end <= 0 && closed.moving === 0, `cut or moving, ${info}`);
+        eq(closed.strip.includes('.svg'), !plain.includes(theme), `decoration, ${at}`);
+        if (!plain.includes(theme)) fine(closed.head >= 13, `title under the decoration, ${info}`);
+        await p2.locator('#todo-toggle').click();
+        await p2.waitForSelector('#todo .task');
+        await p2.mouse.move(1, 1);
+        const open = (await see());
+        fine(open.note.cut <= 0.5 && (plain.includes(theme) || note === 'none' || open.note.head >= 14), `note, ${at}: ${JSON.stringify(open.note)}`);
+        if (note !== 'none') fine(open.ticks >= 3, `circles, ${at}: ${open.ticks}`);
+        await p2.screenshot({ path: path.join(OUT, `tema-${theme}-${n}.png`) });
+        await p2.locator('#todo-toggle').click();
+        await p2.waitForSelector('#todo', { state: 'hidden' });
+        await p2.waitForTimeout(40);
+      }
+      await setLook({ ...look, theme: 'none' });
+      eq(await see(), none, `${width} ${background}: as before`);
+      eq(missing, [], 'pictures');
+      await ctx2.close();
+    }));
+    ok(!wrong.length, wrong.join('\n'));
   });
 
   separate('Christmas theme on the to-do list: decorated, nothing cut, plain again after', async () => {

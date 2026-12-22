@@ -1,0 +1,289 @@
+/* Themes (menu: Tema). Each has its colours, a decoration along the top edge, a
+   light pattern on the calendar and on the notes, and a picture on its day (see
+   shared/look.js). Everything is still, so it costs nothing on the desktop.
+
+   What a theme sets:
+   --panel    background, as R, G, B
+   --veil     behind the days when the background is transparent, as R, G, B
+   --accent   buttons, with --on-accent for their text
+   --day      today and --rest the weekend; --day-clear, --rest-clear on the desktop
+   --strip    decoration, 16px high; --deco 0 without it
+   --pattern  a mask, drawn with --pattern-ink, or --pattern-clear on the desktop
+   --sign     after the title of the to-do list; --dot-1 to 3 its circles */
+
+:root {
+  --deco: 1;
+  --strip: none;
+  --strip-size: auto 16px;
+  --pattern: none;
+  --pattern-ink: transparent;
+  --pattern-clear: transparent;
+  --on-accent: #fff;
+  --rest-clear: #ff9f98;
+  --veil-days: .36;
+  --sign: "";
+}
+
+[data-theme=black] {
+  --deco: 0;
+  --panel: 0, 0, 0; --veil: 0, 0, 0; --veil-days: .66;
+  --accent: #fff; --on-accent: #000;
+  --day: #fff; --day-clear: #fff; --rest: #a4a8ae; --rest-clear: #b4b8be;
+  --seal: "●";
+}
+
+[data-theme=professional] {
+  --deco: 0;
+  --strip: linear-gradient(#1f3a5f, #1f3a5f); --strip-size: 100% 4px;
+  --panel: 243, 245, 248; --veil: 24, 38, 58; --veil-days: .5;
+  --accent: #1f3a5f;
+  --day: #1f3a5f; --day-clear: #a9caf2; --rest: #5d6877; --rest-clear: #c3cedb;
+  --seal: "✓";
+}
+
+[data-theme=luxury] {
+  --strip: url("themes/luxury-strip.svg");
+  --panel: 11, 54, 46; --veil: 6, 42, 35; --veil-days: .5;
+  --accent: #e2bd62; --on-accent: #1c1505;
+  --day: #f2d58a; --day-clear: #ffdf8f; --rest: #e9b98f; --rest-clear: #ffd2ab;
+  --title: Constantia, Georgia, serif; --title-ink: #f3dfac;
+  --sign: " 💎"; --seal: "◆";
+  --dot-1: #8a6410; --dot-2: #0f5a4a; --dot-3: #8a6410;
+  --dot-1c: #f2d58a; --dot-2c: #8fe0c8; --dot-3c: #f2d58a;
+}
+
+[data-theme=easter] {
+  --strip: url("themes/easter-strip.svg");
+  --pattern: url("themes/easter-pattern.svg"); --pattern-ink: rgba(122, 79, 176, .16); --pattern-clear: rgba(255, 255, 255, .34);
+  --panel: 243, 239, 252; --veil: 88, 54, 130; --veil-days: .46;
+  --accent: #7646ad;
+  --day: #7646ad; --day-clear: #ffdd8c; --rest: #b8325f; --rest-clear: #ffb3cb;
+  --sign: " 🐣"; --seal: "✿";
+  --dot-1: #c2386b; --dot-2: #1d6f9e; --dot-3: #7646ad;
+  --dot-1c: #ff9dbd; --dot-2c: #8fd2f5; --dot-3c: #cdb2ff;
+}
+
+[data-theme=summer] {
+  --strip: url("themes/summer-strip.svg");
+  --pattern: url("themes/summer-pattern.svg"); --pattern-ink: rgba(10, 125, 148, .2); --pattern-clear: rgba(255, 255, 255, .34);
+  --panel: 226, 245, 249; --veil: 4, 78, 102;
+  --accent: #cb402c;
+  --day: #a82f1e; --day-clear: #ffe066; --rest: #b93422; --rest-clear: #ffb3a3;
+  --sign: " 🍉"; --seal: "☀";
+  --dot-1: #cb402c; --dot-2: #0a6f86; --dot-3: #946200;
+  --dot-1c: #ffa292; --dot-2c: #7fe3f2; --dot-3c: #ffe066;
+}
+
+[data-theme=autumn] {
+  --strip: url("themes/autumn-strip.svg");
+  --pattern: url("themes/autumn-pattern.svg"); --pattern-ink: rgba(168, 86, 42, .17); --pattern-clear: rgba(255, 255, 255, .34);
+  --panel: 247, 232, 208; --veil: 84, 38, 10; --veil-days: .58;
+  --accent: #a2411b;
+  --day: #963a16; --day-clear: #ffc57d; --rest: #a02c1c; --rest-clear: #ffa98f;
+  --sign: " 🍂"; --seal: "❧";
+  --dot-1: #b23a1e; --dot-2: #5f6a1c; --dot-3: #935800;
+  --dot-1c: #ff9f7c; --dot-2c: #d3dd86; --dot-3c: #ffc57d;
+}
+
+[data-theme=halloween] {
+  --strip: url("themes/halloween-strip.svg");
+  --pattern: url("themes/halloween-pattern.svg"); --pattern-ink: rgba(180, 140, 230, .22); --pattern-clear: rgba(208, 176, 255, .36);
+  --panel: 33, 18, 46; --veil: 38, 10, 56; --veil-days: .56;
+  --accent: #ff8a1f; --on-accent: #1d0f29;
+  --day: #ffa53d; --day-clear: #ffb050; --rest: #cba6ff; --rest-clear: #d9bdff;
+  --sign: " 🎃"; --seal: "☾";
+  --dot-1: #a84a00; --dot-2: #6b3aa8; --dot-3: #a84a00;
+  --dot-1c: #ffb050; --dot-2c: #cba6ff; --dot-3c: #ffb050;
+}
+
+[data-theme=christmas] {
+  --strip: url("garland.svg"); --strip-size: 96px 16px;
+  --pattern: url("snow.svg"); --pattern-ink: rgba(96, 140, 190, .3); --pattern-clear: rgba(255, 255, 255, .42);
+  --accent: #b3261e;
+  --day: #b3261e; --day-clear: #ffd479; --rest: #c4161c;
+  --sign: " 🎁"; --seal: "❄";
+  --dot-1: #c62828; --dot-2: #1f7a43; --dot-3: #a06a00;
+  --dot-1c: #ff8a84; --dot-2c: #7fe0a3; --dot-3c: #ffd479;
+}
+
+[data-theme=forest] {
+  --strip: url("themes/forest-strip.svg");
+  --pattern: url("themes/forest-pattern.svg"); --pattern-ink: rgba(244, 255, 160, .6); --pattern-clear: rgba(246, 255, 160, .72);
+  --panel: 24, 44, 30; --veil: 10, 40, 24; --veil-days: .46;
+  --accent: #a4dfae; --on-accent: #10261c;
+  --day: #f3f79f; --day-clear: #f8fca6; --rest: #f2b38d; --rest-clear: #ffc7a5;
+  --title: Constantia, Georgia, serif;
+  --sign: " 🍄"; --seal: "❦";
+  --dot-1: #2c6b3d; --dot-2: #a63d24; --dot-3: #2c6b3d;
+  --dot-1c: #a4dfae; --dot-2c: #ffb59a; --dot-3c: #f3f79f;
+}
+
+[data-theme=wizards] {
+  --strip: url("themes/wizards-strip.svg");
+  --pattern: url("themes/wizards-pattern.svg"); --pattern-ink: rgba(255, 213, 107, .3); --pattern-clear: rgba(255, 221, 140, .46);
+  --panel: 66, 16, 27; --veil: 72, 6, 20; --veil-days: .62;
+  --accent: #e6b645; --on-accent: #2a0a10;
+  --day: #ffd56b; --day-clear: #ffdc82; --rest: #ffb59e; --rest-clear: #ffc4b2;
+  --title: "Palatino Linotype", "Book Antiqua", Georgia, serif; --title-ink: #ffe3a1;
+  --sign: " 🦉"; --seal: "✦";
+  --dot-1: #8c1f33; --dot-2: #7a5300; --dot-3: #274a7d;
+  --dot-1c: #ffb0b0; --dot-2c: #ffdc82; --dot-3c: #a9cbff;
+}
+
+[data-theme=rings] {
+  --strip: url("themes/rings-strip.svg");
+  --pattern: url("themes/rings-pattern.svg"); --pattern-ink: rgba(107, 74, 42, .24); --pattern-clear: rgba(250, 232, 190, .4);
+  --panel: 238, 222, 186; --veil: 74, 46, 14; --veil-days: .6;
+  --accent: #75461a;
+  --day: #7a4c08; --day-clear: #ffd36a; --rest: #96310f; --rest-clear: #ffb593;
+  --title: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --sign: " 🗺️"; --seal: "◯";
+  --dot-1: #75461a; --dot-2: #46601f; --dot-3: #96310f;
+  --dot-1c: #ffd36a; --dot-2c: #cfe29a; --dot-3c: #ffb593;
+}
+
+[data-theme=galaxy] {
+  --strip: url("themes/galaxy-strip.svg");
+  --pattern: url("themes/galaxy-pattern.svg"); --pattern-ink: rgba(255, 255, 255, .62); --pattern-clear: rgba(255, 255, 255, .72);
+  --panel: 6, 9, 20; --veil: 4, 7, 18; --veil-days: .58;
+  --accent: #ffdc3b; --on-accent: #10121c;
+  --day: #7fd0ff; --day-clear: #8fd8ff; --rest: #ff9f98;
+  --title: Bahnschrift, "Segoe UI", sans-serif; --title-ink: #ffe36a;
+  --sign: " 🚀"; --seal: "★";
+  --dot-1: #1f5fa8; --dot-2: #b3261e; --dot-3: #1f5fa8;
+  --dot-1c: #8fd8ff; --dot-2c: #ff9f98; --dot-3c: #ffe36a;
+}
+
+/* --- the calendar and the lists outside it --- */
+[data-theme]:not([data-theme=none]) :is(.wid, .out) { --today: var(--day); --weekend: var(--rest); }
+[data-theme]:not([data-theme=none], [data-theme=christmas]) :is(.wid, .out) { background: rgba(var(--panel), .94); }
+[data-theme]:not([data-theme=none], [data-theme=christmas])[data-bg=light] :is(.wid, .out) { background: rgba(var(--panel), .6); }
+
+/* Light text on the dark ones. */
+:is([data-theme=black], [data-theme=luxury], [data-theme=halloween], [data-theme=forest], [data-theme=wizards], [data-theme=galaxy]):not([data-bg=clear]) :is(.wid, .out) {
+  --ink: #fff;
+  --mute: rgba(255, 255, 255, .8);
+  --line: rgba(255, 255, 255, .24);
+  --chip: rgba(255, 255, 255, .15);
+  --cell: rgba(255, 255, 255, .08);
+  --err: #ffb9b4;
+  --more: #fff;
+  color: var(--ink);
+}
+
+:is([data-theme=black], [data-theme=luxury], [data-theme=halloween], [data-theme=forest], [data-theme=wizards], [data-theme=galaxy])[data-bg=light] :is(.wid, .out) { background: rgba(var(--panel), .7); text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
+
+[data-theme=rings]:not([data-bg=clear]) :is(.wid, .out) { --ink: #3b2814; --mute: #654a29; --line: rgba(91, 59, 26, .3); --chip: rgba(91, 59, 26, .14); --cell: rgba(91, 59, 26, .07); --more: #3b2814; --err: #9c1016; color: var(--ink); }
+:is([data-theme=easter], [data-theme=summer], [data-theme=autumn], [data-theme=professional]):not([data-bg=clear]) :is(.wid, .out) { --mute: #4b525c; --line: rgba(17, 20, 24, .16); --chip: rgba(17, 20, 24, .09); --cell: rgba(255, 255, 255, .5); --err: #ab1218; }
+
+/* On the desktop only the days have some colour behind them. */
+[data-theme]:not([data-theme=none])[data-bg=clear] :is(.wid, .out) { --today: var(--day-clear); --weekend: var(--rest-clear); --pattern-ink: var(--pattern-clear); }
+[data-theme]:not([data-theme=none], [data-theme=christmas])[data-bg=clear] :is(.wid, .out) { --cell: rgba(var(--veil), var(--veil-days)); --chip: rgba(var(--veil), .62); background: rgba(var(--veil), .012); }
+[data-theme]:not([data-theme=none], [data-theme=christmas])[data-bg=clear] .out { background: rgba(var(--veil), .62); }
+/* Christmas leaves them as they are. */
+.small[data-theme]:not([data-theme=none], [data-theme=christmas])[data-bg=clear] .grid { background: rgba(var(--veil), var(--veil-days)); border-radius: 6px; }
+
+/* Cards stay white, with the normal colours. */
+[data-theme]:not([data-theme=none]) .pop {
+  --ink: #111418;
+  --mute: #5b636e;
+  --line: #e3e6ea;
+  --chip: #eef1f5;
+  --cell: #f5f7f9;
+  --err: #c4161c;
+  color: var(--ink);
+  text-shadow: none;
+}
+
+:is([data-theme=black], [data-theme=luxury], [data-theme=halloween], [data-theme=forest], [data-theme=wizards], [data-theme=galaxy]) .overlay.gate-bg { background: rgba(0, 0, 0, .35); }
+
+[data-theme]:not([data-theme=none]) :is(.nav .add, .btn.ok) { background: var(--accent); color: var(--on-accent); }
+[data-theme]:not([data-theme=none], [data-theme=christmas]) .nav .add { text-shadow: none; }
+[data-theme]:not([data-theme=none]) .whead h1 { font-family: var(--title, inherit); }
+[data-theme]:not([data-theme=none], [data-theme=christmas]) .whead h1 { color: var(--title-ink, inherit); }
+
+/* --- decoration and pattern --- */
+[data-theme]:not([data-theme=none]) .wid { padding-top: calc(12px + 8px * var(--deco)); }
+[data-theme]:not([data-theme=none]):where(.small) .wid { padding-top: calc(8px + 9px * var(--deco)); }
+[data-theme]:not([data-theme=none]) .wid.edge-top { padding-top: calc(2px + 13px * var(--deco)); }
+
+[data-theme]:not([data-theme=none]) :is(.wid, .out)::before,
+[data-theme]:not([data-theme=none]) .wid::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* On the calendar and on the open list, not on the empty desktop below (see app.js). */
+[data-theme]:not([data-theme=none]) :is(.wid, .out)::before { height: var(--pattern-height, 100%); background: var(--pattern-ink); mask: var(--pattern) 0 0 / 160px 160px; }
+[data-theme]:not([data-theme=none]) .wid::after { height: 16px; background: var(--strip) 0 0 / var(--strip-size) repeat-x; }
+[data-theme]:not([data-theme=none]) :is(.above, .whead, .body) { z-index: 1; position: relative; }
+[data-theme]:not([data-theme=none]) .out > :is(.row, .paper) { z-index: 1; } /* the text over the pattern */
+[data-theme=galaxy] .out::before { opacity: .5; } /* a star is not an accent */
+
+/* --- its day --- */
+.n[data-feast]::after { content: " " attr(data-feast); font-size: 11px; font-weight: 400; }
+.small .c:has(.n[data-feast]) { position: relative; }
+.small .n[data-feast]::after { position: absolute; top: 0; right: 0; content: attr(data-feast); font-size: 8px; line-height: 10px; }
+
+/* --- the to-do list and the notes: the decoration along the top of the paper,
+   the pattern on it, and the circles in the colours of the theme --- */
+[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional]) .task { --dot: var(--dot-1); }
+[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional]) .task:nth-child(3n) { --dot: var(--dot-2); }
+[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional]) .task:nth-child(3n + 1) { --dot: var(--dot-3); }
+[data-note=none]:is([data-bg=clear], [data-theme=luxury], [data-theme=halloween], [data-theme=forest], [data-theme=wizards], [data-theme=galaxy]) :is(.out, .list) { --dot-1: var(--dot-1c); --dot-2: var(--dot-2c); --dot-3: var(--dot-3c); }
+
+[data-theme]:not([data-theme=none]) .task .tick { position: relative; border-color: var(--dot, currentColor); }
+[data-theme]:not([data-theme=none]) .task.done .tick { background: var(--dot, #1e9e5a); }
+[data-theme]:not([data-theme=none]) .tasks-title::after { content: var(--sign); font-weight: 400; text-decoration: none; }
+
+/* Baubles, pumpkins and eggs. */
+:is([data-theme=christmas], [data-theme=halloween]) .task .tick::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 5px;
+  height: 3px;
+  margin-left: -2.5px;
+  border-radius: 1px 1px 0 0;
+  background: var(--dot);
+}
+[data-theme=easter] .task .tick { width: 14px; height: 16px; border-radius: 50% / 58% 58% 42% 42%; }
+
+[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional], [data-note=none]) .paper {
+  isolation: isolate;
+  padding-top: 17px;
+  background:
+    var(--strip) 0 0 / var(--strip-size) repeat-x,
+    linear-gradient(-45deg, transparent calc(var(--fold) * .7071), var(--paper) 0);
+}
+
+[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional], [data-note=none]) #todo .paper { padding-top: 19px; }
+
+[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional], [data-note=none]) .paper::before {
+  content: "";
+  position: absolute;
+  inset: 14px 0 var(--fold);
+  z-index: -1;
+  background: var(--on-paper, rgba(0, 0, 0, .09));
+  mask: var(--pattern) 0 0 / 160px 160px;
+}
+[data-theme=christmas] { --on-paper: rgba(255, 255, 255, .85); }
+[data-theme=luxury] { --on-paper: transparent; }
+
+/* --- of one theme only --- */
+[data-theme=professional] :is(.wid, .out) { border-radius: 3px; }
+[data-theme=professional] :is(.nav button, .c, .e, .pop, .btn) { border-radius: 2px; }
+[data-theme=professional] .whead h1 { font-weight: 700; }
+
+/* The day of today in a gold ring. */
+[data-theme=rings] .c.t { outline: 0; }
+[data-theme=rings] .c.t .n { align-self: flex-start; min-width: 20px; margin: 1px; padding: 0 3px; border-radius: 9px; text-align: center; box-shadow: 0 0 0 1px #6b4300, 0 0 0 2.5px #e9b53c, 0 0 4px 2px rgba(255, 200, 80, .55); }
+.small[data-theme=rings] .c.t .n { align-self: center; margin: 1px 0 0; }
+
+/* Lit by the fireflies. */
+[data-theme=forest] .c.t { box-shadow: 0 0 8px rgba(243, 247, 159, .7); }
+[data-theme=galaxy] .c.t { box-shadow: 0 0 7px rgba(80, 180, 255, .85); }

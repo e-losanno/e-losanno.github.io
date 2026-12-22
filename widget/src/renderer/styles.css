@@ -471,8 +471,7 @@ button.tasks-title:hover { text-decoration: underline; }
 .back { border-radius: 5px; background: linear-gradient(#efe0bd, #e4d2a8); clip-path: polygon(0 0, 50% 58%, 100% 0, 100% 100%, 0 100%); }
 .flap { height: 66%; background: #f6ebcf; clip-path: polygon(0 0, 100% 0, 50% 100%); transform-origin: top; transition: transform .35s ease-in; }
 .envelope .seal { inset: 48px auto auto 50%; width: 30px; height: 30px; margin-left: -15px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff6b5e, #c4261d 70%); transition: opacity .15s; }
-.seal::after { content: "♥"; display: grid; place-items: center; height: 100%; color: #ffd9d5; font-size: 15px; line-height: 1; }
-[data-theme=christmas] .seal::after { content: "❄"; }
+.seal::after { content: var(--seal, "♥"); display: grid; place-items: center; height: 100%; color: #ffd9d5; font-size: 15px; line-height: 1; }
 .sender { max-width: 100%; padding: 4px 12px; border-radius: 12px; background: rgba(20, 24, 32, .78); color: #fff; font-size: 13px; line-height: 17px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-letter=opening] .envelope { animation: none; }
 [data-letter=opening] .flap { transform: rotateX(180deg); }
@@ -845,82 +844,4 @@ button.tasks-title:hover { text-decoration: underline; }
   /* With a message, the arrow sits at the end of its line. */
   .list:not(.bare) ~ .status:not(.plain) { padding-right: 32px; }
   .body:has(> .status:not(.plain)) > .list:not(.open, .bare) { order: 1; align-self: flex-end; width: 28px; margin-top: -16px; }
-}
-
-/* --- Christmas theme (menu: Tema > Natale): still pictures, nothing moves,
-   so it costs nothing while the widget sits on the desktop. --- */
-[data-theme=christmas] :is(.wid, .out) {
-  --today: #b3261e;
-  --snow: rgba(96, 140, 190, .3);
-}
-
-[data-theme=christmas] .wid { padding-top: 20px; }
-[data-theme=christmas] .wid.edge-top { padding-top: 15px; }
-
-[data-theme=christmas][data-bg=clear] :is(.wid, .out) { --today: #ffd479; --snow: rgba(255, 255, 255, .42); }
-
-[data-theme=christmas] :is(.wid, .out)::before,
-[data-theme=christmas] .wid::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-/* It snows on the calendar and on the open list, not on the empty desktop below (see app.js). */
-[data-theme=christmas] :is(.wid, .out)::before { height: var(--snow-height, 100%); background: var(--snow); mask: url("snow.svg") 0 0 / 160px 160px; }
-[data-theme=christmas] .wid::after { height: 16px; background: url("garland.svg") 0 0 / 96px 16px repeat-x; }
-[data-theme=christmas] :is(.above, .whead, .body) { z-index: 1; position: relative; }
-[data-theme=christmas] .nav .add, [data-theme=christmas] .btn.ok { background: #b3261e; }
-
-[data-theme=christmas] .c[data-date$="-12-25"] { position: relative; }
-[data-theme=christmas] .c[data-date$="-12-25"] .n::after { content: " 🎄"; font-size: 11px; font-weight: 400; }
-
-[data-theme=christmas]:where(.small) .wid { padding-top: 17px; }
-[data-theme=christmas]:where(.small) .c[data-date$="-12-25"] .n::after { position: absolute; top: 0; right: 0; content: "🎄"; font-size: 8px; line-height: 10px; }
-
-/* The to-do list: lights along the top of the note, snow on the paper, a
-   present by the title and the circles as baubles, in the garland's colours. */
-[data-theme=christmas] { --bauble-1: #c62828; --bauble-2: #1f7a43; --bauble-3: #a06a00; }
-[data-theme=christmas][data-bg=clear][data-note=none] .out,
-[data-theme=christmas][data-bg=clear][data-note=none] .list { --bauble-1: #ff8a84; --bauble-2: #7fe0a3; --bauble-3: #ffd479; }
-
-[data-theme=christmas] .tasks-title::after { content: " 🎁"; font-weight: 400; text-decoration: none; }
-
-[data-theme=christmas] .task .tick { position: relative; border-color: var(--bauble); }
-[data-theme=christmas] .task { --bauble: var(--bauble-1); }
-[data-theme=christmas] .task:nth-child(3n) { --bauble: var(--bauble-2); }
-[data-theme=christmas] .task:nth-child(3n + 1) { --bauble: var(--bauble-3); }
-[data-theme=christmas] .task.done .tick { background: var(--bauble); }
-
-[data-theme=christmas] .task .tick::after {
-  content: "";
-  position: absolute;
-  top: -4px;
-  left: 50%;
-  width: 5px;
-  height: 3px;
-  margin-left: -2.5px;
-  border-radius: 1px 1px 0 0;
-  background: var(--bauble);
-}
-
-[data-theme=christmas]:not([data-note=none]) .paper {
-  isolation: isolate;
-  padding-top: 17px;
-  background:
-    url("garland.svg") 0 0 / 96px 16px repeat-x,
-    linear-gradient(-45deg, transparent calc(var(--fold) * .7071), var(--paper) 0);
-}
-
-[data-theme=christmas]:not([data-note=none]) #todo .paper { padding-top: 19px; }
-
-[data-theme=christmas]:not([data-note=none]) .paper::before {
-  content: "";
-  position: absolute;
-  inset: 14px 0 var(--fold);
-  z-index: -1;
-  background: rgba(255, 255, 255, .85);
-  mask: url("snow.svg") 0 0 / 160px 160px;
 }
