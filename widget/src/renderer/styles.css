@@ -361,6 +361,10 @@ button.tasks-title:hover { text-decoration: underline; }
 .task.done .what { color: var(--mute); text-decoration: line-through; cursor: default; }
 .task .due { flex: none; font-size: 11px; line-height: 18px; font-weight: 700; color: var(--mute); }
 .task .due.late { color: var(--err); }
+.task input.what { width: 0; min-width: 0; padding: 0; border: 0; outline: 0; background: none; }
+.task input.what::placeholder { color: var(--mute); }
+.task:is(.writing, .adding) .tick { opacity: .4; }
+.task.adding .what { color: var(--mute); }
 .items .task .what { white-space: normal; overflow-wrap: anywhere; }
 .empty .link { color: inherit; font-weight: 700; text-decoration: underline; }
 
@@ -404,9 +408,9 @@ button.tasks-title:hover { text-decoration: underline; }
 :root:not([data-note=none]) .list .paper { --fold: 9px; padding-bottom: 9px; }
 
 /* On a side of its own the note is all there is. */
-:root:not([data-note=none]) #todo { padding: 0; border-radius: 0; background: none; box-shadow: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
-:root:not([data-note=none]) #todo::before { display: none; }
-:root:not([data-note=none]) #todo .paper { margin: 0; padding: 9px 12px 13px; }
+:root:not([data-note=none]) :is(#todo, .leaf) { padding: 0; border-radius: 0; background: none; box-shadow: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+:root:not([data-note=none]) :is(#todo, .leaf)::before { display: none; }
+:root:not([data-note=none]) :is(#todo, .leaf) .paper { margin: 0; padding: 9px 12px 13px; }
 
 /* --- a sticky note in a window of its own: the to-do list (index.html?view=todo)
    or a written one (note.html). It is moved from its first line. --- */
@@ -430,10 +434,27 @@ button.tasks-title:hover { text-decoration: underline; }
 [data-folded=true] .out .paper > :not(.tasks-head) { display: none; }
 :root[data-folded=true]:not([data-note=none]) #todo .paper { padding-bottom: 9px; }
 
-[data-view=note] #text { grid-row: 3; width: 100%; height: 100%; padding: 2px 0; border: 0; outline: 0; resize: none; background: none; font-size: 14px; line-height: 20px; }
-[data-view=note] #text::placeholder { color: var(--mute); }
+[data-view=note] .words { grid-row: 3; width: 100%; height: 100%; padding: 2px 0; border: 0; outline: 0; resize: none; background: none; font-size: 14px; line-height: 20px; }
+[data-view=note] .words::placeholder { color: var(--mute); }
 .saved > :empty { display: none; }
-.saved { grid-row: 4; min-height: 14px; font-size: 10.5px; line-height: 14px; color: var(--mute); }
+.lines[hidden] { display: none; }
+
+/* A list: one line each, with its circle. Always an empty one at the end. */
+.lines { grid-row: 3; display: grid; gap: 1px; align-content: start; min-height: 0; overflow: hidden auto; scrollbar-width: thin; cursor: text; }
+.lines .task { align-items: flex-start; }
+.lines .tick { margin-top: 3px; cursor: pointer; }
+.lines .blank .tick { opacity: .4; }
+.lines .what { width: 0; min-width: 0; margin: 0; padding: 0; border: 0; outline: 0; resize: none; background: none; field-sizing: content; font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lines .task.done .what { cursor: text; }
+.lines .task:not(.done) .what:hover { text-decoration: none; }
+.lines .what::placeholder { color: var(--mute); }
+.clear-done { justify-self: start; margin-top: 4px; font-size: 12px; line-height: 18px; font-weight: 700; text-decoration: underline; }
+
+.foot { grid-row: 4; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding-right: 8px; }
+.kind { flex: none; display: flex; border-radius: 6px; background: var(--chip); }
+.kind button { padding: 0 7px; border-radius: 6px; font-size: 11px; line-height: 18px; font-weight: 700; color: var(--mute); }
+.kind button[aria-checked=true] { background: rgba(255, 255, 255, .75); color: var(--ink); box-shadow: 0 0 0 1px rgba(0, 0, 0, .3); }
+.saved { min-width: 0; font-size: 10.5px; line-height: 12px; text-align: right; color: var(--mute); }
 .palette, .ask { grid-row: 2; }
 .palette { display: flex; gap: 6px; padding: 4px 0; }
 .palette button { width: 20px; height: 20px; border: 1.5px solid rgba(0, 0, 0, .35); border-radius: 50%; background: var(--paper); }
@@ -446,7 +467,7 @@ button.tasks-title:hover { text-decoration: underline; }
 /* --- sending a note --- */
 .send { --icon: url("send.svg"); }
 .post { grid-row: 2 / 5; display: grid; gap: 6px; align-content: start; min-height: 0; margin: 0 -4px; padding: 4px; overflow: hidden auto; font-size: 12px; line-height: 16px; scrollbar-width: thin; }
-[data-panel=post] :is(#text, .saved) { display: none; }
+[data-panel=post] :is(.words, .lines, .foot) { display: none; }
 .post label { display: grid; gap: 2px; font-weight: 600; }
 .post input { width: 100%; padding: 4px 6px; border: 1px solid rgba(0, 0, 0, .3); border-radius: 5px; background: rgba(255, 255, 255, .7); color: #26241c; font-size: 13px; font-weight: 400; }
 .other { display: grid; gap: 6px; }

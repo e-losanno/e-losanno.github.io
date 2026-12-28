@@ -38,8 +38,12 @@
         <div class="err" id="post-err" role="alert"></div>
         <div class="post-btns"><button type="button" class="btn" id="post-no"></button><button type="submit" class="btn ok" id="go"></button></div>
       </form>
-      <textarea id="text" spellcheck="true"></textarea>
-      <div class="saved" aria-live="polite"><div id="sent"></div><div id="saved"></div></div>
+      <textarea class="words" id="text" spellcheck="true"></textarea>
+      <div class="lines" id="list" hidden></div>
+      <div class="foot">
+        <div class="kind" id="kind" role="radiogroup"></div>
+        <div class="saved" aria-live="polite"><div id="sent"></div><div id="saved"></div></div>
+      </div>
       <span class="plane" id="plane" hidden></span>
     </div>
   </section>

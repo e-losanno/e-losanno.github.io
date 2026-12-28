@@ -43,6 +43,9 @@ describe('sticky notes', () => {
     const key = a.book.create();
     await a.book.sync();
     expect(g.notes).toEqual([]); // empty ones stay here
+    a.book.write(key, '☐ ');
+    await a.book.sync();
+    expect(g.notes).toEqual([]); // an empty list too
     a.book.write(key, 'Latte\nPane');
     expect(a.book.list).toEqual([{ key, text: 'Latte\nPane', synced: false }]);
     await a.book.sync();
@@ -141,6 +144,8 @@ describe('sticky notes', () => {
     a.book.clear();
     expect(texts(a.book)).toEqual(['non ancora']);
     expect(a.data.disk).toHaveLength(1);
+    a.book.clear(true); // on the phone nothing stays
+    expect([a.book.list, a.data.disk]).toEqual([[], []]);
   });
 });
 

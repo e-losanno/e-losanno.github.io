@@ -1007,7 +1007,32 @@ try {
       await p2.waitForFunction((e) => document.querySelector('#status').textContent === e, S.needInternet);
       eq(await task('commercialista').getByRole('checkbox').getAttribute('aria-checked'), 'false', 'put back after an error');
 
+      // Written in the list itself, one after the other.
       await p2.locator('#task-add').click();
+      const line = p2.locator(`${boxSel} #task-line`);
+      ok(await line.evaluate((e) => e === document.activeElement) && !(await p2.locator('.pop').count()), 'ready to write, no window');
+      await p2.keyboard.type('Comprare');
+      await pushItems(items); // a round of Google meanwhile
+      await p2.keyboard.type(' il pane');
+      await p2.screenshot({ path: path.join(OUT, `dafare-scritta-${width}.png`) });
+      await p2.keyboard.press('Enter');
+      eq([await line.inputValue(), (await calls('addTask')).map((c) => c.args[0])], ['', [{ title: 'Comprare il pane', due: '', note: '' }]], 'added');
+      await p2.evaluate((e) => { (window.__fake.results.addTask ||= []).push({ ok: false, error: e }); }, S.needInternet);
+      await p2.keyboard.type('Uova');
+      await p2.keyboard.press('Enter');
+      await p2.waitForFunction(() => document.querySelector('#task-line').value === 'Uova'); // not lost
+      await p2.locator('#month-title').click(); // elsewhere: added too
+      await p2.waitForFunction(() => !document.querySelector('#task-line'));
+      eq((await calls('addTask')).length, 3, 'added when leaving the line');
+      await p2.locator('#task-add').click();
+      await p2.keyboard.type('Niente');
+      await p2.keyboard.press('Escape');
+      await p2.waitForFunction(() => !document.querySelector('#task-line'));
+      eq((await calls('addTask')).length, 3, 'Esc: not added');
+
+      // With a date and a note: from the card with all of them.
+      await p2.locator('.tasks-title').click();
+      await p2.locator('#t-add').click();
       await p2.locator('#t-save').click();
       eq(await p2.locator('.pop .err').textContent(), S.tasks.errTitle, 'empty');
       await p2.locator('#t-title').fill('Prenotare il treno');
@@ -1015,8 +1040,10 @@ try {
       await p2.waitForTimeout(150);
       await p2.screenshot({ path: path.join(OUT, `dafare-nuova-${width}.png`) });
       await p2.locator('#t-title').press('Enter');
+      await p2.waitForSelector('#t-title', { state: 'detached' });
+      await p2.keyboard.press('Escape');
       await p2.waitForSelector('#overlay', { state: 'hidden' });
-      eq((await calls('addTask'))[0].args[0], { title: 'Prenotare il treno', due: '2026-12-05', note: '' }, 'added');
+      eq((await calls('addTask'))[3].args[0], { title: 'Prenotare il treno', due: '2026-12-05', note: '' }, 'added');
 
       await task('bolletta').locator('.what').click();
       eq([await p2.locator('#t-due').inputValue(), await p2.locator('#t-note').inputValue()], ['2026-11-28', 'codice 5'], 'edit form');
@@ -1342,7 +1369,7 @@ try {
       eq([r.wid.left, r.wid.top, Math.round(r.wid.right - r.wid.left)], [6 + (has('left') ? 246 : 0), 6 + (has('top') ? 190 : 0), width - 12], `calendar moved, ${info}`);
       ok(/^#/.test(r.paper), `no colour, ${info}`);
 
-      await p2.locator('#task-add').click();
+      await p2.locator('#todo .task .what').first().click();
       const pop = await p2.locator('.pop').boundingBox();
       ok(pop.x >= 0 && pop.y >= 0 && pop.x + pop.width <= r.window[0] && pop.y + pop.height <= r.window[1], `form out of the window, ${at}: ${JSON.stringify(pop)}`);
       ok(await p2.locator('#t-save').isVisible(), `save, ${at}`);
@@ -1391,12 +1418,17 @@ try {
       await p2.evaluate((e) => { (window.__fake.results.setTaskDone ||= []).push({ ok: false, error: e }); }, S.needInternet);
       await p2.locator('.task').nth(6).getByRole('checkbox').click();
       await p2.waitForSelector('.paper .notice');
-      await p2.locator('#task-add').click();
+      await p2.locator('.task:not(.done) .what').first().click();
       const pop = await p2.locator('.pop').boundingBox();
       ok(pop.x >= 0 && pop.y >= 0 && pop.x + pop.width <= width && pop.y + pop.height <= height && await p2.locator('#t-save').isVisible(), `${at}: form ${JSON.stringify(pop)}`);
-      await p2.locator('#t-title').fill('Dal foglietto');
-      await p2.locator('#t-title').press('Enter');
+      await p2.locator('#t-cancel').click();
       await p2.waitForSelector('#overlay', { state: 'hidden' });
+      await p2.locator('#task-add').click();
+      await p2.keyboard.type('Dal foglietto');
+      await p2.keyboard.press('Enter');
+      eq((await p2.evaluate(() => window.__fake.callsOf('addTask'))).at(-1).args[0].title, 'Dal foglietto', `${at}: written in it`);
+      await p2.keyboard.press('Escape');
+      await p2.waitForFunction(() => !document.querySelector('#task-line'));
       await p2.locator('.fold').click();
       const fold = (await p2.evaluate(() => window.__fake.callsOf('foldPostit'))).at(-1).args;
       ok(fold[0] === true && fold[1] >= 36 && fold[1] <= 70, `${at}: folded ${fold}`);
@@ -1512,7 +1544,7 @@ try {
     eq(await p2.locator('#title').textContent(), S.notes.list, 'closed: private');
     await p2.evaluate(() => document.documentElement.dispatchEvent(new MouseEvent('mouseenter')));
     eq(await p2.locator('#title').textContent(), 'Ciao', 'with the mouse on it');
-    await p2.setViewportSize({ width: 190, height: 130 });
+    await p2.setViewportSize({ width: 190, height: 150 });
     await p2.evaluate(() => window.__fake.fold(false));
     await p2.locator('#send').click();
     const boxes = await p2.locator('.tasks-head > *').evaluateAll((l) => l.map((n) => { const b = n.getBoundingClientRect(); return [b.left, b.right]; }));
@@ -1601,9 +1633,64 @@ try {
     eq((await calls(p2, 'removeNote')).length, 1, 'thrown away');
     eq((await calls(p2, 'setEditing')).slice(0, 2).map(([x]) => x), [true, false], 'an update waits while writing');
     await p2.keyboard.press('Escape');
-    await p2.setViewportSize({ width: 190, height: 130 });
+    await p2.setViewportSize({ width: 190, height: 150 });
     const box = await text.boundingBox();
-    ok(box.height >= 30 && box.y + box.height <= 130, `smallest ${JSON.stringify(box)}`);
+    ok(box.height >= 30 && box.y + box.height <= 150, `smallest ${JSON.stringify(box)}`);
+    await ctx2.close();
+  });
+
+  separate('a sticky note as a list: written line by line in place, ticked, and back to a note', async () => {
+    const calls = (p2, name) => p2.evaluate((n) => window.__fake.callsOf(n).map((c) => c.args), name);
+    const { ctx2, p2, setLook } = await widget(230, 230, null, {}, 'note.html', '#text', { key: 'k', text: '', synced: false, folded: false, color: 'yellow' });
+    const saved = async () => (await calls(p2, 'writeNote')).at(-1)[0];
+    const lines = () => p2.locator('#list .what').evaluateAll((ns) => ns.map((n) => n.value));
+    await p2.getByRole('radio', { name: S.notes.kinds.list }).click();
+    eq([await saved(), await lines(), await p2.locator('#text').isVisible()], ['☐ ', [''], false], 'an empty list');
+    await p2.keyboard.type('Latte');
+    await p2.keyboard.press('Enter');
+    await p2.keyboard.type('Pane e uova');
+    await p2.keyboard.press('Enter');
+    await p2.keyboard.press('Enter'); // on an empty line: nothing
+    eq([await saved(), await lines()], ['☐ Latte\n☐ Pane e uova', ['Latte', 'Pane e uova', '']], 'one line each, no window');
+    eq(await p2.evaluate(() => [...document.querySelectorAll('.what')].indexOf(document.activeElement)), 2, 'ready for the next');
+    await p2.locator('.tick').first().click();
+    eq([await saved(), await p2.locator('.task.done .what').evaluate((n) => getComputedStyle(n).textDecorationLine)], ['☑ Latte\n☐ Pane e uova', 'line-through'], 'crossed out');
+    ok(await p2.locator('.tick').last().isDisabled(), 'nothing to tick on the empty line');
+
+    const second = p2.locator('.what').nth(1);
+    await second.evaluate((n) => { n.focus(); n.setSelectionRange(4, 4); });
+    await p2.keyboard.press('Enter');
+    eq(await lines(), ['Latte', 'Pane', ' e uova', ''], 'split');
+    await p2.keyboard.press('Backspace');
+    eq(await lines(), ['Latte', 'Pane e uova', ''], 'joined');
+    await p2.keyboard.press('ArrowDown');
+    await p2.evaluate(() => { const f = document.activeElement; f.setRangeText('Burro\nCaffè\n\nTonno', 0, 0, 'end'); f.dispatchEvent(new InputEvent('input')); }); // pasted
+    eq((await lines()).filter(Boolean), ['Latte', 'Pane e uova', 'Burro', 'Caffè', 'Tonno'], 'pasted');
+    await p2.locator('.what').nth(2).fill('');
+    await second.focus();
+    eq((await lines()).slice(0, 3), ['Latte', 'Pane e uova', 'Caffè'], 'left empty: gone');
+
+    await p2.evaluate(() => window.__fake.note({ text: '☑ Latte\n☐ Pane e uova\n☐ Caffè\n☐ Tonno', synced: false }));
+    await p2.evaluate(() => window.__fake.note({ text: '☑ Latte\n☑ Pane e uova\n☐ Comprare le lampadine per la cucina', synced: true })); // from the phone
+    eq([await lines(), await p2.locator('.task.done').count()], [['Latte', 'Pane e uova', 'Comprare le lampadine per la cucina', ''], 2], 'news from the phone');
+    ok(await p2.locator('.what').nth(2).evaluate((n) => n.clientHeight >= 40), 'a long line goes on below');
+    await p2.screenshot({ path: path.join(OUT, 'nota-lista.png') });
+    await setLook({ theme: 'christmas' });
+    await p2.screenshot({ path: path.join(OUT, 'nota-lista-natale.png') });
+    await p2.getByRole('radio', { name: S.notes.kinds.note }).click();
+    eq([await saved(), await p2.locator('#text').inputValue()], ['Latte\nPane e uova\nComprare le lampadine per la cucina', 'Latte\nPane e uova\nComprare le lampadine per la cucina'], 'a note');
+    await p2.getByRole('radio', { name: S.notes.kinds.list }).click();
+    eq(await saved(), '☑ Latte\n☑ Pane e uova\n☐ Comprare le lampadine per la cucina', 'back, with its ticks');
+    await p2.locator('.clear-done').click();
+    eq([await saved(), await p2.locator('.clear-done').isVisible()], ['☐ Comprare le lampadine per la cucina', false], 'the done ones go');
+
+    await p2.setViewportSize({ width: 190, height: 150 });
+    const [box, foot] = [await p2.locator('#list').boundingBox(), await p2.locator('#kind').boundingBox()];
+    ok(box.height >= 30 && foot.y >= box.y + box.height - 1 && foot.y + foot.height <= 144, `smallest: ${JSON.stringify([box, foot])}`);
+    await p2.screenshot({ path: path.join(OUT, 'nota-lista-minima.png') });
+    await p2.locator('.what').first().fill('');
+    await p2.locator('#remove').click();
+    eq((await calls(p2, 'removeNote')).length, 1, 'an empty list goes without asking');
     await ctx2.close();
   });
 

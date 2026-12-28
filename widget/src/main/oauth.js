@@ -1,5 +1,8 @@
 import { randomBytes, createHash } from 'node:crypto';
 import http from 'node:http';
+import { AuthError, MissingScopeError } from './errors.js';
+
+export { AuthError, MissingScopeError };
 
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -9,21 +12,6 @@ const SCOPES = [
 ];
 /** Asked only of who turns on the to-do list. */
 const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
-
-export class AuthError extends Error {
-  constructor(message = 'Autenticazione necessaria') {
-    super(message);
-    this.name = 'AuthError';
-  }
-}
-
-/** Google returned tokens without every scope we asked for (a box left unticked on the consent page). */
-export class MissingScopeError extends Error {
-  constructor(message = 'Permessi incompleti') {
-    super(message);
-    this.name = 'MissingScopeError';
-  }
-}
 
 export function makePkce() {
   const verifier = randomBytes(48).toString('base64url'); // 64 chars

@@ -1,5 +1,5 @@
 // Requests to Google's APIs with the user's token, and what can go wrong.
-import { AuthError } from './oauth.js';
+import { AuthError } from './errors.js';
 
 export class OfflineError extends Error {
   constructor(message = 'Offline') {

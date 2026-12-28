@@ -14,12 +14,15 @@ const tz = (api && api.timeZone) || Intl.DateTimeFormat().resolvedOptions().time
 const $ = (id) => document.getElementById(id);
 /** This page is the to-do list in a window of its own, without the calendar. */
 const FREE = new URLSearchParams(location.search).get('view') === 'todo';
+/** On the phone (see phone/bridge.js): the calendar takes the whole screen. */
+const PHONE = api?.phone ?? null;
 
 const NOTICE_MS = 12_000;
 const HIDE_LIST_MS = 8_000;
 const WINDOW_ANSWERS_MS = 1_000;
 const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const UPCOMING_ROWS = 3;
+const UPCOMING_ROWS_PHONE = 5;
 const UPCOMING_ROWS_SMALL = 8; // as many of these as fit
 const UPCOMING_ROWS_OUT = 14; // the same, beside the calendar
 const TASK_ROWS = 4;
@@ -49,6 +52,8 @@ let signInSeq = 0;
 let notice = '';
 let noticeTimer = null;
 let editingTold = false;
+/** What is written in the form on screen, to open it again as it is. @type {null|(() => object)} */
+let readForm = null;
 /** 'events' and 'tasks' are private: shown on request, hidden again when the mouse leaves. */
 let listOpen = new Set(); // as asked for
 let listShown = new Set(); // as it is
@@ -237,8 +242,8 @@ function cellNode(c) {
     updateMore(node);
   }
   node.addEventListener('click', () => {
-    // The bars of a small window are too thin to click: the day opens its list.
-    if (small && c.events.length) openView(dayListView(c.date, c.events));
+    // The bars of a small window are too thin to click, and those of a phone for a finger: the day opens its list.
+    if ((small || PHONE) && c.events.length) openView(dayListView(c.date, c.events));
     else if (writable() && !busy) openView(formView({ date: c.date }), true);
   });
   return node;
@@ -268,7 +273,7 @@ const onEdge = ({ side }) => side === 'left' || side === 'right';
  * @returns {boolean} whether the days have more or less room than before
  */
 function renderArrows() {
-  const arrows = arrowsFor(look, !!state.tasks);
+  const arrows = arrowsFor(look, !!state.tasks && !PHONE);
   const before = $('widget').className + $('upcoming').className;
   for (const s of ['left', 'right', 'top']) $('widget').classList.toggle(`edge-${s}`, arrows.some((a) => a.side === s));
   $('upcoming').classList.toggle('bare', !arrows.some((a) => a.side === 'bottom'));
@@ -290,12 +295,21 @@ function renderArrows() {
 }
 
 function renderUpcoming() {
+  const line = quick?.field;
+  const at = line && line === document.activeElement ? [line.selectionStart, line.selectionEnd] : null;
+  drawLists();
+  if (!at || !line.isConnected) return;
+  line.focus(); // what is being written goes on
+  line.setSelectionRange(...at);
+}
+
+function drawLists() {
   if (FREE) { renderFree(); return; }
   renderArrows();
   const [list, out, todo] = [$('upcoming'), $('out'), $('todo')];
   while (list.children.length > 1) list.lastChild.remove(); // all but the arrows
   const events = listShown.has('events');
-  const tasks = listShown.has('tasks') && !!state.tasks && look.tasksSide !== 'free';
+  const tasks = listShown.has('tasks') && !!state.tasks && look.tasksSide !== 'free' && !PHONE;
   const eventsBox = plan.events ? out : list;
   const together = events && plan.tasks?.side === plan.events?.side;
   const tasksBox = together ? eventsBox : plan.tasks ? todo : list;
@@ -317,6 +331,7 @@ function renderUpcoming() {
     fit(tasksBox, [], taskRows);
   }
   if (alone) todo.append(...grips(plan.tasks));
+  if (PHONE) renderFree(); // always there, among the sticky notes
 }
 
 // --- the size of the note beside the calendar: dragged from its outer edges ---
@@ -417,7 +432,7 @@ function queueSize({ side }, ask, last = false) {
   return listJob;
 }
 
-/** The to-do list in a window of its own. */
+/** The to-do list on its own: in a window on the PC, below the month on the phone. */
 function renderFree() {
   const box = $('todo');
   const scrolled = box.querySelector('.rows')?.scrollTop ?? 0;
@@ -427,7 +442,7 @@ function renderFree() {
   if (!state.tasks) return;
   tasksSection(box, Infinity);
   if (GATES.has(state.status)) box.querySelector('.rows').replaceChildren(el('p', { cls: 'hint', text: S.tasks.signedOut }));
-  if (notice) box.firstChild.append(el('div', { cls: 'notice', text: notice, attrs: { role: 'status' } }));
+  if (notice && FREE) box.firstChild.append(el('div', { cls: 'notice', text: notice, attrs: { role: 'status' } }));
   box.querySelector('.rows').scrollTop = scrolled;
   syncWriteButtons();
 }
@@ -456,12 +471,12 @@ function fit(box, rows, tasks) {
 function eventsSection(box) {
   const inside = box === $('upcoming');
   const t = today();
-  const evs = nextEvents(state.events.filter((ev) => ev.myStatus !== 'declined'), Date.now(), !inside ? UPCOMING_ROWS_OUT : small || low ? UPCOMING_ROWS_SMALL : UPCOMING_ROWS, tz);
+  const evs = nextEvents(state.events.filter((ev) => ev.myStatus !== 'declined'), Date.now(), !inside ? UPCOMING_ROWS_OUT : small || low ? UPCOMING_ROWS_SMALL : PHONE ? UPCOMING_ROWS_PHONE : UPCOMING_ROWS, tz);
   const rows = evs.map((ev) => {
     const first = eventDays(ev, tz)[0];
     const day = first < t ? t : first;
     const time = rowTime(ev, day);
-    const left = (small || !inside) && day === t ? S.today : shortDay(day);
+    const left = (small || PHONE || !inside) && day === t ? S.today : shortDay(day);
     return eventRow(ev, left, time ? `${time} · ${ev.title}` : ev.title);
   });
   if (rows.length) box.append(...rows);
@@ -482,7 +497,7 @@ function shownTasks() {
 function tasksSection(box, max) {
   const { items, error } = state.tasks;
   const text = items.length ? fmt(S.tasks.count, { n: items.length }) : S.tasks.title;
-  const add = writeAction(button('+', 'tool', () => openView(taskFormView()), { title: S.tasks.add, 'aria-label': S.tasks.add }));
+  const add = writeAction(button('+', 'tool', () => writeTask(), { title: S.tasks.add, 'aria-label': S.tasks.add }));
   add.id = 'task-add';
   const note = button('', 'tool icon note-new', () => call(() => api.newNote()), { title: S.notes.add, 'aria-label': S.notes.add });
   const label = FREE ? S.tasks.attach : S.tasks.detach;
@@ -496,20 +511,69 @@ function tasksSection(box, max) {
       { 'data-side': 'bottom', 'aria-expanded': String(!folded), title: folded ? S.notes.unfold : S.notes.fold, 'aria-label': folded ? S.notes.unfold : S.notes.fold }),
     el('span', { cls: 'tasks-title', text })] // the window is moved from here
     : [button(text, 'tasks-title', () => openView(taskListView()), { title: S.tasks.all })];
-  const paper = el('div', { cls: 'paper' }, el('div', { cls: 'tasks-head' }, ...head, note, pin, add));
-  const list = FREE ? el('div', { cls: 'rows' }) : paper;
-  if (FREE) paper.append(list);
+  const paper = el('div', { cls: 'paper' }, PHONE
+    ? el('div', { cls: 'tasks-head' }, el('span', { cls: 'tasks-title', text }), add)
+    : el('div', { cls: 'tasks-head' }, ...head, note, pin, add));
+  const list = FREE || PHONE ? el('div', { cls: 'rows' }) : paper;
+  if (list !== paper) paper.append(list);
   box.append(paper);
   if (error) {
     list.append(el('div', { cls: 'empty' }, document.createTextNode(`${S.tasks.notReady} `),
-      button(S.tasks.fix, 'link', () => openView(tasksSetupView()))));
+      PHONE ? null : button(S.tasks.fix, 'link', () => openView(tasksSetupView()))));
     return [];
   }
+  if (quick) list.append(quick.node);
+  for (const title of adding) list.append(el('div', { cls: 'task adding' }, el('span', { cls: 'tick' }), el('span', { cls: 'what', text: title })));
   const tasks = shownTasks().slice(0, max);
-  if (!tasks.length) list.append(el('div', { cls: 'empty', text: S.tasks.none }));
+  if (!tasks.length && !quick && !adding.length) list.append(el('div', { cls: 'empty', text: S.tasks.none }));
   const rows = tasks.map(taskRow);
   list.append(...rows);
   return rows;
+}
+
+// --- one more thing to do, written in the list itself ---
+
+/** The line being written, kept through every redraw. @type {{node: HTMLElement, field: HTMLInputElement}|null} */
+let quick = null;
+/** Written, not in Google yet. @type {string[]} */
+let adding = [];
+
+function writeTask(text = '') {
+  if (!quick) {
+    const field = el('input', { cls: 'what', attrs: { id: 'task-line', type: 'text', maxlength: '1000', autocomplete: 'off', enterkeyhint: 'done', placeholder: S.notes.item, 'aria-label': S.tasks.newTask } });
+    quick = { field, node: el('div', { cls: 'task writing' }, el('span', { cls: 'tick' }), field) };
+    field.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Enter') { e.preventDefault(); addWritten(); }
+      if (e.key === 'Escape') { e.stopPropagation(); field.value = ''; field.blur(); }
+    });
+    field.addEventListener('focus', () => call(() => api.setEditing(true))); // an app update waits
+    // A redraw takes the focus away for a moment too.
+    field.addEventListener('blur', () => setTimeout(() => {
+      if (field === document.activeElement || quick?.field !== field || !document.hasFocus()) return;
+      addWritten();
+      quick = null;
+      call(() => api.setEditing(false));
+      redrawTasks();
+    }));
+  }
+  quick.field.value ||= text;
+  redrawTasks();
+  quick.field.focus();
+}
+
+async function addWritten() {
+  const title = quick.field.value.trim();
+  if (!title || !writable()) return;
+  quick.field.value = '';
+  adding = [title, ...adding];
+  redrawTasks();
+  const r = await call(() => api.addTask({ title, due: '', note: '' }));
+  adding.splice(adding.indexOf(title), 1);
+  redrawTasks();
+  if (r?.ok) return;
+  writeTask(title); // not lost
+  showNotice(r?.error || S.saveFailed);
 }
 
 function taskRow(task) {
@@ -553,7 +617,7 @@ function measure() {
   if (!moving) {
     cal = { width: window.innerWidth - grown('left') - grown('right'), height: window.innerHeight - grown('top') - grown('bottom') };
   }
-  small = isSmall(cal);
+  small = !PHONE && isSmall(cal);
   low = isLow(cal);
   const root = document.documentElement;
   root.classList.toggle('narrow', cal.width <= 420);
@@ -704,8 +768,8 @@ function renderStatus() {
   }
   if (status === 'auth') {
     // Stays clickable while waiting: the browser tab may have been closed.
-    const b = button(reauth.waiting ? S.reopenBrowser : S.signInAgain, 'reauth', doReauth, { id: 'reauth' });
-    const note = reauth.waiting ? el('span', { cls: 'hint', text: S.signingIn })
+    const b = button(reauth.waiting && !PHONE ? S.reopenBrowser : S.signInAgain, 'reauth', doReauth, { id: 'reauth' });
+    const note = reauth.waiting ? el('span', { cls: 'hint', text: PHONE?.texts.leaving ?? S.signingIn })
       : reauth.error ? el('span', { cls: 'err', text: reauth.error }) : '';
     bar.replaceChildren(b, note);
   } else if (status === 'ok') {
@@ -882,6 +946,10 @@ function colorPicker(initial) {
       el('div', { cls: 'lbl' }, document.createTextNode(`${S.color}: `), name),
       el('div', { cls: 'dots' }, ...dots)),
     value: () => dots.find((d) => d.checked)?.value ?? '',
+    choose(id) {
+      for (const d of dots) d.checked = d.value === id;
+      name.textContent = S.colors[id];
+    },
   };
 }
 
@@ -913,14 +981,14 @@ function reminderOptions(ev, allDay, initial) {
 }
 
 /** The people to invite: those already known with a click, others by their address. */
-function guestPicker(ev, chosen) {
+function guestPicker(ev, chosen) { // `chosen` may hold others too, written before
   const known = [...people, ...(ev?.guests || []).filter((g) => !people.some((p) => p.email === g.email))];
   const boxes = known.map(({ email, name }) => {
     const box = el('input', { attrs: { type: 'checkbox', value: email } });
     box.checked = chosen.includes(email);
     return el('label', { cls: 'guest', attrs: { title: email } }, box, el('span', { text: name || email }));
   });
-  const more = input('f-guests', 'text', '');
+  const more = input('f-guests', 'text', chosen.filter((e) => !known.some((k) => k.email === e)).join(', '));
   more.placeholder = S.invites.placeholder;
   more.autocomplete = 'off';
   const hint = el('p', { cls: 'told', text: S.invites.told });
@@ -936,10 +1004,12 @@ function guestPicker(ev, chosen) {
   return { node, value };
 }
 
-/** @param {{ev?: object, date?: string, scope?: 'this'|'all'}} what scope is for an event of a series */
-function formView({ ev = null, date = null, scope = 'this' }) {
+/**
+ * @param {{ev?: object, date?: string, scope?: 'this'|'all', written?: object, eventId?: string}} what
+ *   scope is for an event of a series; `written` is a form left open, as it was
+ */
+function formView({ ev = null, date = null, scope = 'this', written = null, eventId = ev ? null : newEventId() }) {
   // One id per new-event form: a retry after an uncertain save cannot duplicate it.
-  const eventId = ev ? null : newEventId();
   const init = ev ? eventToForm(ev, tz) : {
     title: '', date, endDate: date, allDay: false, startTime: '09:00', endTime: '10:00', note: '', colorId: '',
     reminder: 'default', repeat: '', repeatUntil: '', guests: [],
@@ -960,7 +1030,7 @@ function formView({ ev = null, date = null, scope = 'this' }) {
     const note = el('textarea', { attrs: { id: 'f-note', rows: '2' } });
     note.value = v.note;
     const color = colorPicker(v.colorId || '');
-    const guests = ev?.from ? null : guestPicker(ev, v.guests); // only who made the event invites
+    const guests = ev?.from ? null : guestPicker(ev, written?.guests ?? v.guests); // only who made the event invites
     const times = el('div', { cls: 'two' }, field(S.start, start), field(S.end, end));
     times.hidden = allDay.checked;
     const wholeSeries = scope === 'all';
@@ -1003,6 +1073,15 @@ function formView({ ev = null, date = null, scope = 'this' }) {
       end.value = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
     });
     allDay.addEventListener('change', () => { times.hidden = allDay.checked; fillReminder(allDay.checked === v.allDay ? v.reminder : 'default'); });
+    if (written) {
+      for (const [node, name] of [[title, 'title'], [dateIn, 'date'], [endIn, 'endDate'], [start, 'startTime'], [end, 'endTime'], [note, 'note'], [repeat, 'repeat'], [until, 'repeatUntil']]) node.value = written[name];
+      endIn.min = until.min = prevDate = dateIn.value;
+      allDay.checked = times.hidden = written.allDay;
+      untilField.hidden = !repeat.value;
+      fillReminder(written.reminder);
+      color.choose(written.colorId);
+    }
+    readForm = () => ({ ev, date, scope, eventId, written: read() });
     const days = el('div', { cls: 'two' }, field(S.date, dateIn), field(S.endDate, endIn));
     const allDayField = el('label', { cls: 'check' }, allDay, document.createTextNode(S.allDay));
     days.hidden = allDayField.hidden = wholeSeries; // the days stay those of the series
@@ -1251,6 +1330,7 @@ function chooseButton(text, cls, attrs, err) {
 }
 
 function gateView(gate) {
+  if (PHONE) return PHONE.gate(ui);
   const err = el('div', { cls: 'err', attrs: { role: 'alert' } });
   if (gate === 'setup') {
     const choose = chooseButton(S.chooseCredentials, 'btn ok', { id: 'choose', 'data-focus': '1' }, err);
@@ -1272,6 +1352,9 @@ function gateView(gate) {
   const other = chooseButton(S.otherCredentials, 'btn link', { id: 'other-credentials' }, err);
   return card('gate', signin, hint, err, other);
 }
+
+/** What the cards of the phone are made with. */
+const ui = Object.freeze({ el, button, card, back, call, openView });
 
 // --- start ---
 
@@ -1306,16 +1389,18 @@ function init() {
   $('today').addEventListener('click', () => { const t = monthOf(today()); goToMonth(t.year, t.month0); });
   $('upcoming').setAttribute('aria-label', S.upcoming);
   ['upcoming-toggle', 'todo-toggle'].forEach((id, i) => $(id).addEventListener('click', () => {
-    const { opens } = arrowsFor(look, !!state.tasks)[i];
+    const { opens } = arrowsFor(look, !!state.tasks && !PHONE)[i];
     openList(!opens.every((k) => listOpen.has(k)), opens);
   }));
   api.onCloseList(() => openList(false));
-  api.onShowTasks(() => openList(true, arrowsFor(look, !!state.tasks).find((a) => a.opens.includes('tasks'))?.opens));
+  api.onShowTasks(() => openList(true, arrowsFor(look, !!state.tasks && !PHONE).find((a) => a.opens.includes('tasks'))?.opens));
   api.onAskTasks(() => { if (!stack.at(-1)?.isTasksSetup) openView(tasksSetupView()); });
+  $('menu')?.addEventListener('click', () => { if (!busy && !stack.length) openView(() => PHONE.menu(ui), true); });
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(hideListTimer);
+    if (PHONE) return; // there is no mouse: it closes with its arrow
     hideListTimer = setTimeout(() => {
-      if (!FREE) { if (!sizing) openList(false); }
+      if (!FREE) { if (!sizing && !quick) openList(false); }
       else if (ticked.size) { ticked.clear(); renderUpcoming(); }
     }, HIDE_LIST_MS);
   });
@@ -1390,6 +1475,13 @@ async function start() {
   api.onState((s) => { pushed = true; setState(s); });
   const s = await call(() => api.getState());
   if (!pushed) setState(s);
+  if (PHONE) {
+    // The page leaves for Google now and then, and opens again as it was.
+    PHONE.onLeave(() => ({ view, form: stack.at(-1)?.isForm ? readForm?.() : null }));
+    const left = PHONE.left();
+    if (left) goToMonth(left.view.year, left.view.month0);
+    if (left?.form) openView(formView(left.form), true);
+  }
   console.log('calendar-ready');
 }
 

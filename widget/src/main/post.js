@@ -2,13 +2,13 @@
 // a note travels as an invitation of Google Calendar, with its text in the
 // properties that all the copies of an event share. The widget hides those
 // events; who does not have the widget reads the text in Google Calendar.
-import { randomUUID } from 'node:crypto';
 import { addDays, localDay, newEventId, stripHtml } from '../shared/events.js';
 import { NOTES } from '../shared/look.js';
 import { toEmail, POSTIT_MARK } from '../shared/people.js';
 import { MAX_TEXT } from './notes.js';
-import { AuthError } from './oauth.js';
+import { AuthError } from './errors.js';
 import { ForbiddenError, OfflineError } from './google.js';
+import { isBlank } from '../shared/checklist.js';
 import S from '../shared/strings.js';
 
 const DAY_MS = 86400000;
@@ -42,7 +42,7 @@ export class Post {
     const s = store.getPost();
     const list = (v) => (Array.isArray(v) ? v : []);
     this.data = {
-      pc: typeof s.pc === 'string' ? s.pc : randomUUID(),
+      pc: typeof s.pc === 'string' ? s.pc : globalThis.crypto.randomUUID(),
       me: cleanName(s.me),
       /** @type {{email: string, name: string, known?: boolean}[]} known: letters go through without an email */
       people: list(s.people).filter((p) => toEmail(p?.email)),
@@ -84,7 +84,7 @@ export class Post {
   async send(key, { email, name, me }) {
     const text = this.notes.list.find((n) => n.key === key)?.text ?? '';
     const to = toEmail(email);
-    if (!text.trim()) return { ok: false, error: S.post.errEmpty };
+    if (isBlank(text)) return { ok: false, error: S.post.errEmpty };
     if (!to) return { ok: false, error: S.errEmail };
     if (cleanName(me)) this.data.me = cleanName(me);
     if (!this.data.me) return { ok: false, error: S.post.errMe };
@@ -194,7 +194,7 @@ export class Post {
   clear() {
     this.#epoch++;
     this.#attempts.clear();
-    this.data = { pc: randomUUID(), me: '', people: [], taken: [], sent: [] };
+    this.data = { pc: globalThis.crypto.randomUUID(), me: '', people: [], taken: [], sent: [] };
     this.#save();
   }
 

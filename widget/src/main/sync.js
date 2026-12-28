@@ -1,5 +1,5 @@
 import { OfflineError, ForbiddenError, NotFoundError } from './gcal.js';
-import { AuthError } from './oauth.js';
+import { AuthError } from './errors.js';
 import { addDays, localDay, newEventId } from '../shared/events.js';
 import { formToGoogleEvent, eventToForm, formToPatch, formToSeriesPatch, validateForm } from '../shared/form.js';
 import { endBefore } from '../shared/recurrence.js';

@@ -32,7 +32,7 @@ const MAX_CREDENTIALS_BYTES = 64 * 1024;
 /** The to-do list, among the keys of the sticky notes. */
 const TODO = 'todo';
 const TODO_MIN = Object.freeze({ width: 220, height: 220 });
-const NOTE_MIN = Object.freeze({ width: 190, height: 130 });
+const NOTE_MIN = Object.freeze({ width: 190, height: 150 });
 const NOTE_SIZE = Object.freeze({ width: 230, height: 230 });
 const BAD_REQUEST = Object.freeze({ ok: false, error: S.saveFailed });
 
@@ -220,8 +220,9 @@ function run() {
     else if (editing.delete(webContents.id) && !editing.size) updater?.editingDone();
   }
 
-  function newNote() {
-    const key = controller.newNote(); // its window opens at once: see onNotes
+  /** @param {'note'|'list'} [kind] */
+  function newNote(kind) {
+    const key = controller.newNote(kind); // its window opens at once: see onNotes
     postits.window(key)?.once('ready-to-show', () => postits.window(key)?.focus());
   }
 
@@ -481,7 +482,8 @@ function run() {
       {
         label: S.tray.postits,
         submenu: [
-          { label: S.tray.newNote, click: newNote },
+          { label: S.tray.newNote, click: () => newNote() },
+          { label: S.tray.newList, click: () => newNote('list') },
           { type: 'separator' },
           { label: S.tray.openAll, click: () => foldAll(false) },
           { label: S.tray.closeAll, click: () => foldAll(true) },

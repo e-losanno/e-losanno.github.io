@@ -1,4 +1,4 @@
-import { AuthError } from './oauth.js';
+import { AuthError } from './errors.js';
 import { GoogleApi, OfflineError, ForbiddenError, NotFoundError } from './google.js';
 import { POSTIT_MARK } from '../shared/people.js';
 import { toWidgetEvent, addDays, localMidnightMs, popupMinutes } from '../shared/events.js';

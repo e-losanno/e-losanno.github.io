@@ -1,7 +1,7 @@
 // The to-do list, kept in Google Tasks. Off until the user turns it on, and
 // never in the way of the calendar: its errors stay in its own state.
 import { GoogleApi, OfflineError, ForbiddenError, NotFoundError } from './google.js';
-import { AuthError } from './oauth.js';
+import { AuthError } from './errors.js';
 import S from '../shared/strings.js';
 
 const BASE = 'https://tasks.googleapis.com/tasks/v1';
