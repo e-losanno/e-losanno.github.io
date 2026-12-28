@@ -36,6 +36,11 @@
       <section class="list" id="upcoming"><div class="arrows" id="below"><button type="button" class="toggle" id="upcoming-toggle" aria-expanded="false"></button><button type="button" class="toggle" id="todo-toggle" aria-expanded="false" hidden></button></div></section>
       <div class="overlay" id="overlay" hidden></div>
     </div>
+    <section class="strip" id="strip" aria-label="Post-it">
+      <div class="sticky" id="ask-notes" hidden></div>
+      <div class="sticky" id="things" data-view="todo"><section class="out" id="todo" data-at="free" hidden></section></div>
+      <div class="sticky new-notes" id="new-notes"></div>
+    </section>
     <div class="bar nav">
       <button type="button" id="menu" class="menu" aria-label="Impostazioni"></button>
       <footer class="status" id="status" aria-live="polite"></footer>
@@ -43,6 +48,37 @@
     </div>
   </main>
   <section class="out" id="out" hidden></section>
-  <section class="out" id="todo" hidden></section>
+  <template id="note"><section class="out leaf" data-id="todo" data-at="free">
+    <div class="paper">
+      <header class="tasks-head">
+        <button type="button" class="toggle fold" data-id="fold" data-side="bottom" aria-expanded="true"></button>
+        <span class="tasks-title" data-id="title"></span>
+        <button type="button" class="tool dot" data-id="color" aria-expanded="false"></button>
+        <button type="button" class="tool icon send" data-id="send" aria-expanded="false"></button>
+        <button type="button" class="tool icon trash" data-id="remove"></button>
+        <button type="button" class="tool" data-id="add">+</button>
+      </header>
+      <div class="palette" data-id="palette" role="radiogroup" hidden></div>
+      <div class="ask" data-id="ask" role="alert" hidden><span data-id="question"></span><button type="button" class="btn" data-id="no"></button><button type="button" class="btn danger-fill" data-id="yes"></button></div>
+      <form class="post" data-id="post" novalidate hidden>
+        <strong data-id="post-to"></strong>
+        <div class="people" data-id="people" role="radiogroup"></div>
+        <div class="other" data-id="other">
+          <label data-id="l-email"><input data-id="email" type="email" maxlength="254" autocomplete="off"></label>
+          <label data-id="l-name"><input data-id="name" type="text" maxlength="60" autocomplete="off"></label>
+        </div>
+        <label data-id="l-me"><input data-id="me" type="text" maxlength="60" autocomplete="off"></label>
+        <div class="err" data-id="post-err" role="alert"></div>
+        <div class="post-btns"><button type="button" class="btn" data-id="post-no"></button><button type="submit" class="btn ok" data-id="go"></button></div>
+      </form>
+      <textarea class="words" data-id="text" spellcheck="true"></textarea>
+      <div class="lines" data-id="list" hidden></div>
+      <div class="foot">
+        <div class="kind" data-id="kind" role="radiogroup"></div>
+        <div class="saved" aria-live="polite"><div data-id="sent"></div><div data-id="saved"></div></div>
+      </div>
+      <span class="plane" data-id="plane" hidden></span>
+    </div>
+  </section></template>
 </body>
 </html>

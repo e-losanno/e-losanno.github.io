@@ -20,10 +20,11 @@ const ANSWER_MS = 15_000;
  * @param {(url: string, o: {quiet: boolean}) => void} deps.leave goes to that address
  * @param {() => Promise<boolean>} deps.reachable whether Google can be reached now
  * @param {() => boolean} deps.hidden nobody is looking at the page
- * @param {() => boolean} deps.writing a form is open
+ * @param {() => ''|'form'|'note'} deps.writing what is being written: a form is put back as it was, a note is not interrupted
+ * @param {() => boolean} deps.tasks whether the sticky notes are on
  * @param {{offline: string, slow: string}} deps.texts
  */
-export function createAccess({ storage, clientId, redirectUri, hash, leave, reachable, hidden, writing, texts, now = Date.now, wait = (ms) => new Promise((r) => { setTimeout(r, ms); }) }) {
+export function createAccess({ storage, clientId, redirectUri, hash, leave, reachable, hidden, writing, tasks, texts, now = Date.now, wait = (ms) => new Promise((r) => { setTimeout(r, ms); }) }) {
   let answer = readAnswer(hash, { storage, now });
   /** Google wants to ask something: only the user can go on. */
   let refused = !!answer && !answer.ok;
@@ -34,9 +35,10 @@ export function createAccess({ storage, clientId, redirectUri, hash, leave, reac
   async function renew() {
     const tried = Number(storage.getItem(TRIED_KEY)) || 0;
     if (refused || Math.abs(now() - tried) < AGAIN_AFTER_MS) throw new AuthError(); // never round and round
-    if (hidden() || (writing() && left() > LAST_USE_MS) || !(await reachable())) throw new Error('not now');
+    const busy = () => hidden() || writing() === 'note' || (writing() && left() > LAST_USE_MS);
+    if (busy() || !(await reachable()) || busy()) throw new Error('not now');
     storage.setItem(TRIED_KEY, String(now()));
-    go({ quiet: true, hint: storage.getItem(ACCOUNT_KEY) || '' });
+    go({ quiet: true, tasks: tasks(), hint: storage.getItem(ACCOUNT_KEY) || '' });
     await wait(ANSWER_MS); // the page is about to go
     throw new Error('no answer');
   }

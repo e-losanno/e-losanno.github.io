@@ -6,6 +6,7 @@ import { CLIENT_ID } from './config.js';
 import { createAccess } from './access.js';
 import { PhoneStore } from './store.js';
 import { gateCard, menuCard } from './cards.js';
+import { watchNotes, unsaved } from './notes.js';
 import { watchTouch } from './touch.js';
 import { T } from './texts.js';
 
@@ -28,7 +29,8 @@ const left = (() => {
   } catch { return null; }
 })();
 let readPage = () => null;
-let writing = false;
+/** @type {''|'form'|'note'} */
+let writing = '';
 
 async function reachable() {
   if (navigator.onLine === false) return false;
@@ -42,13 +44,17 @@ const access = createAccess({
   storage, redirectUri, reachable, clientId: CLIENT_ID, hash: location.hash, texts: T,
   hidden: () => document.hidden,
   writing: () => writing,
+  tasks: () => store.getSettings().tasks === true,
   leave(url, { quiet }) {
+    core.keepNotes();
     try { storage.setItem(LEFT_KEY, JSON.stringify({ ...readPage(), at: Date.now() })); } catch { /* it opens on today, then */ }
     if (quiet) location.replace(url); // not a step to go back to
     else location.assign(url);
   },
 });
 if (location.hash) history.replaceState(null, '', redirectUri); // the key does not stay in the address
+
+if (access.answer?.ok && (access.answer.tasks || !access.answer.quiet)) store.setSettings({ tasks: access.answer.tasks });
 
 const core = createCore({
   store, access,
@@ -94,7 +100,11 @@ window.calendarApi = {
   // The lists open in the page, there are no windows here.
   planList: async () => ({ events: null, tasks: null }),
   openList: nothing, closeList: nothing,
-  setEditing: async (v) => { writing = v; },
+  addTask: core.addTask,
+  updateTask: core.updateTask,
+  setTaskDone: core.setTaskDone,
+  removeTask: core.removeTask,
+  setEditing: async (v) => { writing = v ? 'form' : ''; },
   onCloseList() {}, onShowTasks() {}, onAskTasks() {},
   phone: {
     texts: T,
@@ -112,19 +122,27 @@ window.calendarApi = {
         window.paintBar();
       },
       signedIn: () => access.missing() === null,
+      unsaved: () => unsaved(core),
+      notesShown: () => store.getSettings().showNotes !== false,
+      showNotes(showNotes) { store.setSettings({ showNotes }); notes.showStrip(); },
       refresh: core.refresh,
-      signOut() { core.signOut(); store.clear(); },
+      signOut() { core.signOut({ all: true }); store.clear(); },
     }),
   },
 };
 
+const notes = watchNotes({
+  core, store, problem: () => (access.answer?.ok && !access.answer.quiet && !access.answer.tasks ? T.notes.refused : ''),
+  onWriting(what) { writing = what; },
+});
 core.start();
 watchTouch();
 
 // Opened again after a while: what changed meanwhile, and a new key when the old one has ended.
-const awake = () => { if (!document.hidden) core.refresh(); };
+const awake = () => { if (document.hidden) core.keepNotes(); else core.refresh(); };
 document.addEventListener('visibilitychange', awake);
 window.addEventListener('pageshow', (e) => { if (e.persisted) awake(); });
+window.addEventListener('pagehide', core.keepNotes);
 window.addEventListener('online', awake);
 
 navigator.serviceWorker?.register('sw.js').catch(() => { /* only without internet it would be missed */ });

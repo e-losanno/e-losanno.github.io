@@ -55,6 +55,54 @@ html[data-phone] {
 [data-phone] .list .row .tx { line-height: 20px; }
 [data-phone] .list .empty { padding: 6px 0; font-size: 15px; }
 
+/* --- the sticky notes, side by side below the month; what is coming takes their place --- */
+html[data-phone] { --strip-high: clamp(164px, 27vh, 260px); }
+[data-strip=true] .list.open { min-height: calc(var(--strip-high) + 36px); } /* the month stays still */
+.strip { flex: none; position: relative; display: flex; gap: 4px; height: var(--strip-high); margin: 2px -10px 0; padding: 0 4px; overflow: auto hidden; scroll-snap-type: x proximity; scroll-padding: 0 4px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.strip::-webkit-scrollbar { display: none; }
+[data-phone][data-theme]:not([data-theme=none]) .strip { z-index: 1; }
+.wid:has(.list.open) .strip, .wid:has(.gate-bg:not([hidden])) .strip, [data-strip=false] .strip { display: none; }
+.sticky { flex: 0 0 min(300px, 80%); position: relative; scroll-snap-align: center; }
+.sticky[hidden], .sticky:has(> #todo[hidden]) { display: none; }
+[data-phone] .strip .out { position: absolute; }
+[data-phone] .strip .fold { display: none; }
+[data-phone] .strip .sticky[data-view=note] .tasks-head { justify-content: flex-end; }
+[data-phone] .strip .foot { padding: 0 14px 0 0; }
+[data-phone] .strip .foot .tasks-title { flex: 1; font-size: 13px; line-height: 14px; }
+.sticky:not([data-from]) .foot .tasks-title { visibility: hidden; }
+[data-phone] .strip .paper { padding-right: 10px; padding-left: 12px; gap: 6px; }
+[data-phone] .strip .tasks-head { gap: 5px; }
+[data-phone] .strip .tasks-title { font-size: 15px; line-height: 32px; }
+[data-phone] .strip .tool { width: 34px; height: 32px; border-radius: 8px; font-size: 21px; }
+[data-phone] .strip .tool.icon::before { width: 18px; height: 18px; }
+[data-phone] .strip .dot::before { width: 17px; height: 17px; }
+[data-phone] .strip .task { gap: 10px; min-height: 30px; }
+[data-phone] .strip .tick { width: 22px; height: 22px; margin: 0; }
+[data-phone] .strip .task.done .tick::before { width: 10px; height: 6px; }
+[data-phone] .strip .task .what { font-size: 16px; line-height: 24px; }
+[data-phone] .strip .lines .tick { margin-top: 1px; }
+[data-phone] .strip .due { font-size: 13px; }
+[data-phone] .strip .rows { gap: 2px; }
+[data-phone] .strip :is(.words, input, .what) { font-size: 16px; line-height: 24px; -webkit-user-select: text; user-select: text; } /* smaller, the iPhone zooms */
+[data-phone] .strip :is(.words, .lines .what) { border-radius: 0; -webkit-appearance: none; appearance: none; }
+[data-phone] .strip .clear-done { font-size: 15px; line-height: 30px; }
+[data-phone] .strip .kind { margin-right: auto; border-radius: 8px; }
+[data-phone] .strip .kind button { padding: 0 9px; border-radius: 8px; font-size: 14px; line-height: 32px; }
+[data-phone] .strip .saved { font-size: 11.5px; line-height: 14px; }
+[data-phone] .strip .palette { gap: 10px; }
+[data-phone] .strip .palette button { width: 32px; height: 32px; }
+[data-phone] .strip :is(.ask, .post) { font-size: 15px; line-height: 20px; }
+[data-phone] .strip :is(.ask, .post-btns) .btn { padding: 8px 14px; font-size: 15px; }
+[data-phone] .strip .post input { padding: 7px 8px; }
+[data-phone] .strip .person { padding: 5px 12px; font-size: 15px; }
+[data-phone] .strip .forget { width: 28px; font-size: 20px; }
+
+#ask-notes, .new-notes { margin: 6px; padding: 12px; border: 2px dashed var(--line); border-radius: 10px; }
+#ask-notes:not([hidden]), .new-notes { display: grid; gap: 10px; align-content: center; }
+#ask-notes { flex-basis: min(300px, 82%); font-size: 15px; line-height: 20px; }
+#ask-notes p { margin: 0; }
+.new-notes { flex-basis: 132px; }
+
 /* --- at the bottom, for the thumb --- */
 .bar { align-items: center; justify-content: space-between; margin-top: 4px; }
 .bar .status { flex: 1; justify-content: center; margin: 0; font-size: 13px; text-align: center; }
@@ -112,6 +160,8 @@ html[data-phone] {
 /* --- the settings: every theme shows its own colours --- */
 .settings h3 { margin: 4px 0 8px; font-size: 15px; }
 .settings > .btn { margin-top: 10px; }
+.settings .check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.settings .check input { width: 24px; height: 24px; }
 .themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
 .theme {
   min-height: 54px;
@@ -134,9 +184,15 @@ html[data-phone] {
   [data-phone] .whead { margin-bottom: 2px; }
   [data-phone] .nav button { height: 34px; }
   [data-phone] .toggle { height: 22px; }
+  .strip:not(:focus-within) { display: none; } /* with the keyboard open on some phones, instead, it is all there is */
+  .wid:has(.strip:focus-within) :is(.whead, .body) { display: none; }
+  .strip:focus-within { flex: 1; height: auto; }
 }
 
 @media (max-width: 350px) {
+  .sticky { flex-basis: 86%; }
+  [data-phone] .strip .tasks-head { gap: 4px; }
+  [data-phone] .strip .tool { width: 30px; }
   [data-phone] .whead .nav { gap: 4px; }
   [data-phone] .whead .nav button { min-width: 38px; }
   [data-phone] .nav .today { padding: 0 8px; }

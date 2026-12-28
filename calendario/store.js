@@ -47,5 +47,9 @@ export class PhoneStore {
   setPost(post) { this.#write('post', post); }
 
   /** Signed out: only how the calendar looks is left. */
-  clear() { for (const name of ['cache', 'tasks', 'notes', 'post']) this.#write(name, null); }
+  clear() {
+    for (const name of ['cache', 'tasks', 'notes', 'post']) this.#write(name, null);
+    const { theme, showNotes } = this.getSettings();
+    this.#write('settings', { theme, showNotes });
+  }
 }

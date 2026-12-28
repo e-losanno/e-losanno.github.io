@@ -3,6 +3,7 @@
 // so that the other PCs and the phone have them too. What is written here is
 // never lost: a note stays "dirty" until Google has it.
 import { NotFoundError } from './google.js';
+import { isBlank } from '../shared/checklist.js';
 
 const SYNC_AFTER_MS = 1500;
 const SAVE_AFTER_MS = 300;
@@ -69,9 +70,9 @@ export class NoteBook {
     this.#changed();
   }
 
-  create() {
+  create(text = '') {
     const key = this.newKey();
-    this.#notes.set(key, { key, id: null, listId: null, text: '', dirty: true });
+    this.#notes.set(key, { key, id: null, listId: null, text, dirty: true });
     this.#changed();
     return key;
   }
@@ -92,9 +93,9 @@ export class NoteBook {
     this.#changed();
   }
 
-  /** Sign-out: only what Google does not have yet stays here. */
-  clear() {
-    for (const n of [...this.#notes.values()]) if (!n.dirty || n.gone) this.#notes.delete(n.key);
+  /** Sign-out: only what Google does not have yet stays here. @param {boolean} [all] not even that */
+  clear(all = false) {
+    for (const n of [...this.#notes.values()]) if (all || !n.dirty || n.gone) this.#notes.delete(n.key);
     this.flush();
     this.onChange();
   }
@@ -154,7 +155,7 @@ export class NoteBook {
         this.#notes.delete(n.key);
       } else if (n.dirty) {
         if (n.id && !there.has(n.id)) n.id = null; // thrown away elsewhere while it was being written here
-        if (n.id || n.text.trim()) await this.#send(n, there);
+        if (n.id || !isBlank(n.text)) await this.#send(n, there);
       }
     }
     const byId = new Map([...this.#notes.values()].filter((n) => n.id).map((n) => [n.id, n]));
@@ -164,7 +165,7 @@ export class NoteBook {
       else if (!n.dirty && !n.gone && !same(n.text, r.text)) n.text = r.text;
     }
     for (const n of byId.values()) if (!n.dirty && !n.gone && !there.has(n.id)) this.#notes.delete(n.key);
-    if ([...this.#notes.values()].some((n) => n.gone || (n.dirty && n.text.trim()))) this.#syncSoon();
+    if ([...this.#notes.values()].some((n) => n.gone || (n.dirty && !isBlank(n.text)))) this.#syncSoon();
   }
 
   async #send(n, there) {

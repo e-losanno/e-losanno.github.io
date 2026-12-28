@@ -11,6 +11,7 @@ import { localDay } from '../shared/events.js';
 import { isColorId } from '../shared/colors.js';
 import { REPEATS } from '../shared/recurrence.js';
 import { toEmail } from '../shared/people.js';
+import { EMPTY_LIST } from '../shared/checklist.js';
 import S from '../shared/strings.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -139,12 +140,12 @@ export function createCore({
     return { ok: true };
   }
 
-  /** Nothing of the account stays here. */
-  function clear() {
+  /** Nothing of the account stays here. @param {boolean} [all] not even the notes that Google does not have yet */
+  function clear(all) {
     access.cancel();
     engine.clear();
     tasks.clear();
-    notes.clear();
+    notes.clear(all);
     post.clear();
   }
 
@@ -183,8 +184,8 @@ export function createCore({
 
     signIn: () => signIn(),
 
-    signOut() {
-      clear();
+    signOut({ all = false } = {}) {
+      clear(all);
       engine.setStatus(access.missing() ?? 'signin');
       try { access.forget(); } catch { /* the engine is signed out anyway */ }
       return { ok: true };
@@ -273,12 +274,14 @@ export function createCore({
       noteListeners.add(cb);
       return () => noteListeners.delete(cb);
     },
-    /** @returns {string} its key */
-    newNote() { return notes.create(); },
+    /** @param {'note'|'list'} [kind] @returns {string} its key */
+    newNote(kind) { return notes.create(kind === 'list' ? EMPTY_LIST : ''); },
     writeNote(key, text) {
       if (typeof text === 'string' && text.length <= MAX_TEXT) notes.write(key, text);
     },
     removeNote(key) { notes.remove(key); },
+    /** The page may be about to close: saved here at once, then in Google if there is time. */
+    keepNotes() { notes.flush(); notes.sync(); },
     openNote(key) { notes.open(key); },
 
     // --- other people ---

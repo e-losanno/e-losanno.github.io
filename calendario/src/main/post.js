@@ -8,6 +8,7 @@ import { toEmail, POSTIT_MARK } from '../shared/people.js';
 import { MAX_TEXT } from './notes.js';
 import { AuthError } from './errors.js';
 import { ForbiddenError, OfflineError } from './google.js';
+import { isBlank } from '../shared/checklist.js';
 import S from '../shared/strings.js';
 
 const DAY_MS = 86400000;
@@ -83,7 +84,7 @@ export class Post {
   async send(key, { email, name, me }) {
     const text = this.notes.list.find((n) => n.key === key)?.text ?? '';
     const to = toEmail(email);
-    if (!text.trim()) return { ok: false, error: S.post.errEmpty };
+    if (isBlank(text)) return { ok: false, error: S.post.errEmpty };
     if (!to) return { ok: false, error: S.errEmail };
     if (cleanName(me)) this.data.me = cleanName(me);
     if (!this.data.me) return { ok: false, error: S.post.errMe };

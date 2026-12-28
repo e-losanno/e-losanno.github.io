@@ -34,7 +34,7 @@ export function gateCard({ el, button, card, call }, { installed, iPhone, proble
 
 const privacy = (el) => el('p', { cls: 'privacy' }, el('a', { text: T.privacy, attrs: { href: '../privacy.html', target: '_blank', rel: 'noopener' } }));
 
-export function menuCard(ui, { theme, setTheme, refresh, signOut, signedIn }) {
+export function menuCard(ui, { theme, setTheme, refresh, signOut, signedIn, unsaved, notesShown, showNotes }) {
   const { el, button, card, back, openView } = ui;
   const themes = THEMES.map((id) => {
     const b = button(S.tray.themes[id], 'theme', () => {
@@ -43,12 +43,15 @@ export function menuCard(ui, { theme, setTheme, refresh, signOut, signedIn }) {
     }, { role: 'radio', 'aria-checked': String(id === theme()), 'data-theme': id });
     return b;
   });
+  const shown = el('input', { attrs: { type: 'checkbox', id: 'm-notes' }, on: { change: () => showNotes(shown.checked) } });
+  shown.checked = notesShown();
   return card('settings',
     el('h2', { text: T.settings }),
     el('h3', { text: T.theme }),
     el('div', { cls: 'themes', attrs: { role: 'radiogroup', 'aria-label': T.theme } }, ...themes),
+    el('label', { cls: 'check' }, shown, el('span', { text: T.notes.show })),
     signedIn() ? button(T.refresh, 'btn', () => { back(); refresh(); }, { id: 'm-refresh' }) : null,
-    signedIn() ? button(T.signOut, 'btn danger', () => openView(() => card('confirm', el('p', { text: T.askSignOut }),
+    signedIn() ? button(T.signOut, 'btn danger', () => openView(() => card('confirm', el('p', { text: T.askSignOut }), unsaved() ? el('p', { cls: 'err', text: T.notes.unsaved }) : null,
       el('div', { cls: 'btns' }, button(T.stay, 'btn', back, { 'data-focus': '1' }), button(T.leave, 'btn danger-fill', signOut, { id: 'm-leave' })))), { id: 'm-out' }) : null,
     privacy(el),
     el('div', { cls: 'btns' }, button(T.close, 'btn ok', back, { id: 'm-close', 'data-focus': '1' })));

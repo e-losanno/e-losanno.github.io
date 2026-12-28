@@ -273,7 +273,7 @@ const onEdge = ({ side }) => side === 'left' || side === 'right';
  * @returns {boolean} whether the days have more or less room than before
  */
 function renderArrows() {
-  const arrows = arrowsFor(look, !!state.tasks);
+  const arrows = arrowsFor(look, !!state.tasks && !PHONE);
   const before = $('widget').className + $('upcoming').className;
   for (const s of ['left', 'right', 'top']) $('widget').classList.toggle(`edge-${s}`, arrows.some((a) => a.side === s));
   $('upcoming').classList.toggle('bare', !arrows.some((a) => a.side === 'bottom'));
@@ -295,12 +295,21 @@ function renderArrows() {
 }
 
 function renderUpcoming() {
+  const line = quick?.field;
+  const at = line && line === document.activeElement ? [line.selectionStart, line.selectionEnd] : null;
+  drawLists();
+  if (!at || !line.isConnected) return;
+  line.focus(); // what is being written goes on
+  line.setSelectionRange(...at);
+}
+
+function drawLists() {
   if (FREE) { renderFree(); return; }
   renderArrows();
   const [list, out, todo] = [$('upcoming'), $('out'), $('todo')];
   while (list.children.length > 1) list.lastChild.remove(); // all but the arrows
   const events = listShown.has('events');
-  const tasks = listShown.has('tasks') && !!state.tasks && look.tasksSide !== 'free';
+  const tasks = listShown.has('tasks') && !!state.tasks && look.tasksSide !== 'free' && !PHONE;
   const eventsBox = plan.events ? out : list;
   const together = events && plan.tasks?.side === plan.events?.side;
   const tasksBox = together ? eventsBox : plan.tasks ? todo : list;
@@ -322,6 +331,7 @@ function renderUpcoming() {
     fit(tasksBox, [], taskRows);
   }
   if (alone) todo.append(...grips(plan.tasks));
+  if (PHONE) renderFree(); // always there, among the sticky notes
 }
 
 // --- the size of the note beside the calendar: dragged from its outer edges ---
@@ -422,7 +432,7 @@ function queueSize({ side }, ask, last = false) {
   return listJob;
 }
 
-/** The to-do list in a window of its own. */
+/** The to-do list on its own: in a window on the PC, below the month on the phone. */
 function renderFree() {
   const box = $('todo');
   const scrolled = box.querySelector('.rows')?.scrollTop ?? 0;
@@ -432,7 +442,7 @@ function renderFree() {
   if (!state.tasks) return;
   tasksSection(box, Infinity);
   if (GATES.has(state.status)) box.querySelector('.rows').replaceChildren(el('p', { cls: 'hint', text: S.tasks.signedOut }));
-  if (notice) box.firstChild.append(el('div', { cls: 'notice', text: notice, attrs: { role: 'status' } }));
+  if (notice && FREE) box.firstChild.append(el('div', { cls: 'notice', text: notice, attrs: { role: 'status' } }));
   box.querySelector('.rows').scrollTop = scrolled;
   syncWriteButtons();
 }
@@ -487,7 +497,7 @@ function shownTasks() {
 function tasksSection(box, max) {
   const { items, error } = state.tasks;
   const text = items.length ? fmt(S.tasks.count, { n: items.length }) : S.tasks.title;
-  const add = writeAction(button('+', 'tool', () => openView(taskFormView()), { title: S.tasks.add, 'aria-label': S.tasks.add }));
+  const add = writeAction(button('+', 'tool', () => writeTask(), { title: S.tasks.add, 'aria-label': S.tasks.add }));
   add.id = 'task-add';
   const note = button('', 'tool icon note-new', () => call(() => api.newNote()), { title: S.notes.add, 'aria-label': S.notes.add });
   const label = FREE ? S.tasks.attach : S.tasks.detach;
@@ -501,20 +511,69 @@ function tasksSection(box, max) {
       { 'data-side': 'bottom', 'aria-expanded': String(!folded), title: folded ? S.notes.unfold : S.notes.fold, 'aria-label': folded ? S.notes.unfold : S.notes.fold }),
     el('span', { cls: 'tasks-title', text })] // the window is moved from here
     : [button(text, 'tasks-title', () => openView(taskListView()), { title: S.tasks.all })];
-  const paper = el('div', { cls: 'paper' }, el('div', { cls: 'tasks-head' }, ...head, note, pin, add));
-  const list = FREE ? el('div', { cls: 'rows' }) : paper;
-  if (FREE) paper.append(list);
+  const paper = el('div', { cls: 'paper' }, PHONE
+    ? el('div', { cls: 'tasks-head' }, el('span', { cls: 'tasks-title', text }), add)
+    : el('div', { cls: 'tasks-head' }, ...head, note, pin, add));
+  const list = FREE || PHONE ? el('div', { cls: 'rows' }) : paper;
+  if (list !== paper) paper.append(list);
   box.append(paper);
   if (error) {
     list.append(el('div', { cls: 'empty' }, document.createTextNode(`${S.tasks.notReady} `),
-      button(S.tasks.fix, 'link', () => openView(tasksSetupView()))));
+      PHONE ? null : button(S.tasks.fix, 'link', () => openView(tasksSetupView()))));
     return [];
   }
+  if (quick) list.append(quick.node);
+  for (const title of adding) list.append(el('div', { cls: 'task adding' }, el('span', { cls: 'tick' }), el('span', { cls: 'what', text: title })));
   const tasks = shownTasks().slice(0, max);
-  if (!tasks.length) list.append(el('div', { cls: 'empty', text: S.tasks.none }));
+  if (!tasks.length && !quick && !adding.length) list.append(el('div', { cls: 'empty', text: S.tasks.none }));
   const rows = tasks.map(taskRow);
   list.append(...rows);
   return rows;
+}
+
+// --- one more thing to do, written in the list itself ---
+
+/** The line being written, kept through every redraw. @type {{node: HTMLElement, field: HTMLInputElement}|null} */
+let quick = null;
+/** Written, not in Google yet. @type {string[]} */
+let adding = [];
+
+function writeTask(text = '') {
+  if (!quick) {
+    const field = el('input', { cls: 'what', attrs: { id: 'task-line', type: 'text', maxlength: '1000', autocomplete: 'off', enterkeyhint: 'done', placeholder: S.notes.item, 'aria-label': S.tasks.newTask } });
+    quick = { field, node: el('div', { cls: 'task writing' }, el('span', { cls: 'tick' }), field) };
+    field.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Enter') { e.preventDefault(); addWritten(); }
+      if (e.key === 'Escape') { e.stopPropagation(); field.value = ''; field.blur(); }
+    });
+    field.addEventListener('focus', () => call(() => api.setEditing(true))); // an app update waits
+    // A redraw takes the focus away for a moment too.
+    field.addEventListener('blur', () => setTimeout(() => {
+      if (field === document.activeElement || quick?.field !== field || !document.hasFocus()) return;
+      addWritten();
+      quick = null;
+      call(() => api.setEditing(false));
+      redrawTasks();
+    }));
+  }
+  quick.field.value ||= text;
+  redrawTasks();
+  quick.field.focus();
+}
+
+async function addWritten() {
+  const title = quick.field.value.trim();
+  if (!title || !writable()) return;
+  quick.field.value = '';
+  adding = [title, ...adding];
+  redrawTasks();
+  const r = await call(() => api.addTask({ title, due: '', note: '' }));
+  adding.splice(adding.indexOf(title), 1);
+  redrawTasks();
+  if (r?.ok) return;
+  writeTask(title); // not lost
+  showNotice(r?.error || S.saveFailed);
 }
 
 function taskRow(task) {
@@ -1330,18 +1389,18 @@ function init() {
   $('today').addEventListener('click', () => { const t = monthOf(today()); goToMonth(t.year, t.month0); });
   $('upcoming').setAttribute('aria-label', S.upcoming);
   ['upcoming-toggle', 'todo-toggle'].forEach((id, i) => $(id).addEventListener('click', () => {
-    const { opens } = arrowsFor(look, !!state.tasks)[i];
+    const { opens } = arrowsFor(look, !!state.tasks && !PHONE)[i];
     openList(!opens.every((k) => listOpen.has(k)), opens);
   }));
   api.onCloseList(() => openList(false));
-  api.onShowTasks(() => openList(true, arrowsFor(look, !!state.tasks).find((a) => a.opens.includes('tasks'))?.opens));
+  api.onShowTasks(() => openList(true, arrowsFor(look, !!state.tasks && !PHONE).find((a) => a.opens.includes('tasks'))?.opens));
   api.onAskTasks(() => { if (!stack.at(-1)?.isTasksSetup) openView(tasksSetupView()); });
   $('menu')?.addEventListener('click', () => { if (!busy && !stack.length) openView(() => PHONE.menu(ui), true); });
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(hideListTimer);
     if (PHONE) return; // there is no mouse: it closes with its arrow
     hideListTimer = setTimeout(() => {
-      if (!FREE) { if (!sizing) openList(false); }
+      if (!FREE) { if (!sizing && !quick) openList(false); }
       else if (ticked.size) { ticked.clear(); renderUpcoming(); }
     }, HIDE_LIST_MS);
   });

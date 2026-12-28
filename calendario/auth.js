@@ -6,6 +6,8 @@ export const SCOPES = Object.freeze([
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
   'https://www.googleapis.com/auth/calendar.events',
 ]);
+/** For the sticky notes and the things to do. Without it there is still the calendar. */
+export const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
 export const WAIT_KEY = 'calendario.attesa';
 export const TOKEN_KEY = 'calendario.chiave';
 const WAIT_MS = 15 * 60_000;
@@ -19,16 +21,17 @@ const readJson = (storage, key) => {
  * @param {object} o
  * @param {boolean} [o.quiet] no questions: Google answers at once, with a key or with an error
  * @param {boolean} [o.all] shows all the boxes again
+ * @param {boolean} [o.tasks] the permission for the sticky notes too
  * @param {string} [o.hint] which account, when there is more than one
  */
-export function askGoogle({ clientId, redirectUri, storage, quiet = false, all = false, hint = '', now = Date.now }) {
+export function askGoogle({ clientId, redirectUri, storage, quiet = false, all = false, tasks = true, hint = '', now = Date.now }) {
   const state = [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  storage.setItem(WAIT_KEY, JSON.stringify({ state, quiet, at: now() }));
+  storage.setItem(WAIT_KEY, JSON.stringify({ state, quiet, tasks, at: now() }));
   return `${AUTH_URL}?${new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'token',
-    scope: SCOPES.join(' '),
+    scope: [...SCOPES, ...(tasks ? [TASKS_SCOPE] : [])].join(' '),
     state,
     ...(quiet ? { prompt: 'none' } : all ? { prompt: 'consent' } : {}),
     ...(hint ? { login_hint: hint } : {}),
@@ -38,7 +41,7 @@ export function askGoogle({ clientId, redirectUri, storage, quiet = false, all =
 /**
  * Reads what Google sent back, and keeps the key.
  * @param {string} hash the address after "#"
- * @returns {null|{ok: true, quiet: boolean}|{ok: false, quiet: boolean, reason: string}}
+ * @returns {null|{ok: true, quiet: boolean, tasks: boolean}|{ok: false, quiet: boolean, reason: string}}
  *   null: this page was not opened by Google; reason 'elsewhere': the request did not start here,
  *   'refused', 'ask' (Google wants to ask the user), 'scope' (a box left empty), 'error'
  */
@@ -58,7 +61,7 @@ export function readAnswer(hash, { storage, now = Date.now }) {
   const granted = (p.get('scope') || '').split(/\s+/);
   if (!SCOPES.every((s) => granted.includes(s))) return fail('scope');
   storage.setItem(TOKEN_KEY, JSON.stringify({ token: p.get('access_token'), until: now() + seconds * 1000 }));
-  return { ok: true, quiet };
+  return { ok: true, quiet, tasks: granted.includes(TASKS_SCOPE) };
 }
 
 /** @returns {{token: string, until: number}|null} the last key, also when it has expired; null: signed out */

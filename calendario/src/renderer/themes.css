@@ -261,7 +261,7 @@
     linear-gradient(-45deg, transparent calc(var(--fold) * .7071), var(--paper) 0);
 }
 
-[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional], [data-note=none]) #todo .paper { padding-top: 19px; }
+[data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional], [data-note=none]) :is(#todo, .leaf) .paper { padding-top: 19px; }
 
 [data-theme]:not([data-theme=none], [data-theme=black], [data-theme=professional], [data-note=none]) .paper::before {
   content: "";
