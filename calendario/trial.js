@@ -104,7 +104,7 @@ function start() {
   if (currentKey({ storage })) { readMonth('Accesso ancora valido.', 'già dentro'); return; }
   if (!fromIcon) {
     const steps = iPhone
-      ? ['Apri questa pagina con Safari.', 'Tocca il pulsante "Condividi" (il quadrato con la freccia).', 'Scegli "Aggiungi alla schermata Home", poi "Aggiungi".', 'Chiudi Safari e apri "Calendario" dalla nuova icona.']
+      ? ['Apri questa pagina con Safari: serve solo adesso, per mettere l\'icona. Dopo non lo usi più.', 'Tocca il pulsante "Condividi" (il quadrato con la freccia).', 'Scegli "Aggiungi alla schermata Home", poi "Aggiungi".', 'Chiudi Safari e apri "Calendario" dalla nuova icona.']
       : ['Tocca i tre puntini in alto a destra.', 'Scegli "Installa app" o "Aggiungi a schermata Home".', 'Apri "Calendario" dalla nuova icona.'];
     $('install').replaceChildren(...steps.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
     $('install').hidden = false;
