@@ -1,32 +1,48 @@
 <!doctype html>
-<html lang="it">
+<html lang="it" data-phone data-bg="solid" data-theme="none">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src https://www.googleapis.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://www.googleapis.com https://tasks.googleapis.com; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#0a5cff">
+  <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-title" content="Calendario">
   <title>Calendario</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/192.png">
   <link rel="apple-touch-icon" href="icons/180.png">
-  <link rel="stylesheet" href="trial.css">
-  <script type="module" src="trial.js"></script>
+  <link rel="stylesheet" href="src/renderer/styles.css">
+  <link rel="stylesheet" href="src/renderer/themes.css">
+  <link rel="stylesheet" href="src/renderer/phone.css">
+  <script src="early.js"></script>
+  <script type="module" src="bridge.js"></script>
+  <script type="module" src="src/renderer/app.js"></script>
 </head>
 <body>
-  <main>
-    <h1>Prova di accesso</h1>
-    <p id="intro">Serve a capire se il calendario può funzionare su questo telefono.</p>
-    <p id="result" role="status"></p>
-    <ol id="install" hidden></ol>
-    <button type="button" id="page" hidden>Accedi a Google</button>
-    <button type="button" id="window" class="plain" hidden>Prova l'altro modo</button>
-    <button type="button" id="quiet" hidden>Prova il rinnovo</button>
-    <button type="button" id="forget" class="plain" hidden>Cancella la prova da questo telefono</button>
-    <p id="details"></p>
-    <p class="small"><a href="../privacy.html">Privacy</a></p>
+  <main class="wid" id="widget">
+    <div class="arrows above" id="above"></div>
+    <header class="whead">
+      <h1 id="month-title"></h1>
+      <nav class="nav">
+        <button type="button" id="today" class="today" hidden></button>
+        <button type="button" id="prev" class="arrow">‹</button>
+        <button type="button" id="next" class="arrow">›</button>
+      </nav>
+    </header>
+    <div class="body">
+      <div class="dnames" id="dnames"></div>
+      <div class="grid" id="grid"></div>
+      <section class="list" id="upcoming"><div class="arrows" id="below"><button type="button" class="toggle" id="upcoming-toggle" aria-expanded="false"></button><button type="button" class="toggle" id="todo-toggle" aria-expanded="false" hidden></button></div></section>
+      <div class="overlay" id="overlay" hidden></div>
+    </div>
+    <div class="bar nav">
+      <button type="button" id="menu" class="menu" aria-label="Impostazioni"></button>
+      <footer class="status" id="status" aria-live="polite"></footer>
+      <button type="button" id="add" class="add" disabled></button>
+    </div>
   </main>
+  <section class="out" id="out" hidden></section>
+  <section class="out" id="todo" hidden></section>
 </body>
 </html>

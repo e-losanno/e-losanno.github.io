@@ -1,0 +1,143 @@
+/* The calendar on a phone: the whole screen, and everything large enough for a
+   finger. After styles.css and themes.css, which it shares with the PC. */
+html[data-phone] {
+  background: rgb(var(--panel, 255, 255, 255));
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+[data-phone] body { font-size: 16px; -webkit-user-select: none; user-select: none; }
+
+[data-phone][data-theme] .wid {
+  inset: env(safe-area-inset-top) 0 0;
+  padding-right: max(10px, env(safe-area-inset-right));
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-left: max(10px, env(safe-area-inset-left));
+  border-radius: 0;
+  background: none; /* the colour is behind the whole screen */
+  box-shadow: none;
+}
+
+[data-phone][data-theme]:not([data-theme=none]) .wid::before { height: 100%; }
+[data-phone][data-theme]:not([data-theme=none]) .bar { position: relative; z-index: 1; }
+
+/* --- the month --- */
+[data-phone] .whead { margin-bottom: 8px; gap: 8px; }
+[data-phone] .whead h1 { font-size: clamp(16px, 5.8vw, 23px); line-height: 1.2; }
+[data-phone] .nav { gap: 6px; }
+[data-phone] .nav button { height: 42px; min-width: 42px; border-radius: 10px; }
+[data-phone] .nav .arrow { font-size: 24px; }
+[data-phone] .nav .today { padding: 0 12px; font-size: 15px; }
+[data-phone] .dn { font-size: 13px; line-height: 20px; }
+[data-phone] .c { padding: 3px 2px; border-radius: 6px; -webkit-touch-callout: none; }
+[data-phone] .c .n { padding-left: 2px; font-size: 14px; line-height: 17px; }
+[data-phone] .c.we .n { color: var(--weekend); }
+[data-phone] .c.t .n { color: var(--today); }
+[data-phone] .c :is(.e, .more) { pointer-events: none; } /* the whole day is the button */
+[data-phone] .c .e { padding: 1px 0 1px 3px; font-size: 11px; line-height: 14px; text-overflow: clip; } /* every letter counts */
+[data-phone] .c .more { padding-left: 2px; font-size: 11px; line-height: 14px; }
+
+@media (hover: none) {
+  [data-phone] .grid:not(.ro) .c:hover { background: var(--cell); }
+  [data-phone] .grid:not(.ro) .c:active { background: var(--chip); }
+  [data-phone] :is(.nav button, .btn, .e):hover { filter: none !important; }
+  [data-phone] .toggle:hover { background: none; }
+}
+
+/* --- what is coming, below the month --- */
+[data-phone] .toggle { height: 34px; }
+[data-phone] .toggle::before { width: 11px; height: 11px; }
+[data-phone] .list { gap: 2px; }
+[data-phone] .list .row { padding: 6px 0; font-size: 15px; }
+[data-phone] .list .row .d { min-width: 58px; font-size: 14px; line-height: 20px; }
+[data-phone] .list .row .tx { line-height: 20px; }
+[data-phone] .list .empty { padding: 6px 0; font-size: 15px; }
+
+/* --- at the bottom, for the thumb --- */
+.bar { align-items: center; justify-content: space-between; margin-top: 4px; }
+.bar .status { flex: 1; justify-content: center; margin: 0; font-size: 13px; text-align: center; }
+.bar .status .err, .bar .status .hint { line-height: 17px; }
+[data-phone] .nav .add { padding: 0 16px; font-size: 16px; }
+[data-phone] .nav .reauth { height: 38px; padding: 0 14px; background: var(--accent, var(--blue)); color: var(--on-accent, #fff); font-size: 15px; }
+.menu::before { content: ""; width: 18px; height: 14px; border: solid currentColor; border-width: 2px 0; background: linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat; }
+
+/* --- cards --- */
+[data-phone] .wid:has(.overlay:not([hidden])) .body { z-index: 2; } /* over the bar */
+[data-phone] .overlay {
+  position: fixed;
+  inset: 0;
+  align-items: safe center;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  border-radius: 0;
+  background: rgba(17, 20, 24, .45);
+}
+[data-phone] .overlay:has(.event-form) { align-items: flex-start; } /* the keyboard comes from below */
+[data-phone] .overlay.gate-bg { background: none; }
+[data-phone] .pop { width: min(440px, 100%); padding: 18px; border-radius: 16px; font-size: 16px; overscroll-behavior: contain; }
+[data-phone] .pop h2 { font-size: 20px; }
+[data-phone] .btn { padding: 11px 16px; border-radius: 10px; font-size: 16px; }
+[data-phone] .btns { gap: 10px; bottom: -18px; margin-bottom: -18px; padding: 10px 0 18px; }
+[data-phone] .items .row { padding: 10px 0; }
+[data-phone] .items .row .d { min-width: 52px; font-size: 15px; }
+[data-phone] .items .row .tx { line-height: 22px; white-space: normal; overflow-wrap: anywhere; }
+[data-phone] .detail p { margin-bottom: 8px; -webkit-user-select: text; user-select: text; }
+[data-phone] .choices { gap: 10px; }
+
+/* 16px or more: below, the iPhone zooms on the field. */
+[data-phone] .event-form :is(label, .lbl) { margin-bottom: 4px; font-size: 14px; }
+[data-phone] .event-form :is(input:not([type=checkbox], [type=radio]), select, textarea) { min-height: 44px; margin-bottom: 10px; padding: 9px 10px; border-radius: 8px; font-size: 16px; -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text; }
+[data-phone] .event-form select { padding-right: 30px; background: linear-gradient(45deg, transparent 50%, #5b636e 50%) right 16px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, #5b636e 50%) right 10px center / 6px 6px no-repeat #fff; }
+[data-phone] .event-form textarea { height: 84px; }
+[data-phone] .event-form .check { gap: 10px; margin-bottom: 12px; font-size: 16px; }
+[data-phone] .event-form .check input { width: 24px; height: 24px; }
+[data-phone] .dots { gap: 11px; margin: 6px 0; }
+[data-phone] .dots input { width: 30px; height: 30px; }
+[data-phone] .guest-list { gap: 10px 16px; }
+[data-phone] .guest input { width: 22px; height: 22px; }
+
+/* --- the first access --- */
+[data-phone] .gate { width: min(360px, 100%); padding: 24px 20px; }
+[data-phone] .gate p { font-size: 17px; }
+[data-phone] .gate .hint { font-size: 14px; }
+[data-phone] .gate .btn.ok { padding: 14px; font-size: 17px; }
+[data-phone] .gate ol { margin: 4px 0 0; padding-left: 22px; text-align: left; line-height: 1.4; }
+[data-phone] .gate li { margin-bottom: 10px; }
+[data-phone] .gate .btn.link { font-size: 15px; }
+[data-phone] .privacy { margin: 16px 0 0; }
+[data-phone] .pop .privacy { font-size: 14px; text-align: center; }
+.privacy a { color: var(--mute); }
+
+/* --- the settings: every theme shows its own colours --- */
+.settings h3 { margin: 4px 0 8px; font-size: 15px; }
+.settings > .btn { margin-top: 10px; }
+.themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.theme {
+  min-height: 54px;
+  padding: calc(8px + 9px * var(--deco)) 8px 8px;
+  border-radius: 10px;
+  background: var(--strip) 0 0 / var(--strip-size) repeat-x rgb(var(--panel, 255, 255, 255));
+  box-shadow: inset 0 0 0 1px rgba(17, 20, 24, .25);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+[data-theme]:not([data-theme=none]) .theme[data-theme] { --ink: #111418; }
+[data-theme] .theme:is([data-theme=black], [data-theme=luxury], [data-theme=halloween], [data-theme=forest], [data-theme=wizards], [data-theme=galaxy]) { --ink: #fff; }
+.theme[aria-checked=true] { outline: 3px solid var(--blue); outline-offset: 2px; }
+
+/* On its side: only the month, without the status line. */
+@media (max-height: 420px) {
+  [data-phone][data-theme]:not([data-theme=none]) .wid { padding-top: 14px; }
+  [data-phone] .whead { margin-bottom: 2px; }
+  [data-phone] .nav button { height: 34px; }
+  [data-phone] .toggle { height: 22px; }
+}
+
+@media (max-width: 350px) {
+  [data-phone] .whead .nav { gap: 4px; }
+  [data-phone] .whead .nav button { min-width: 38px; }
+  [data-phone] .nav .today { padding: 0 8px; }
+}
